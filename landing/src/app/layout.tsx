@@ -35,7 +35,7 @@ export const metadata: Metadata = {
     template: "%s | CareRing",
   },
   description:
-    "Download CareRing APK v1.0.5. Free private family GPS tracker & radar. Sub-50ms live sync, automatic crash detection, and unlimited geofenced safe places.",
+    "Download CareRing APK v1.0.6. Free private family GPS tracker & radar. Sub-50ms live sync, automatic crash detection, and unlimited geofenced safe places.",
   applicationName: "CareRing",
   category: "Family Safety & Navigation",
   keywords: [
@@ -89,7 +89,7 @@ export const metadata: Metadata = {
     siteName: "CareRing Family Safety",
     title: "CareRing APK Download — Free Private Family GPS Tracker & Radar (Official APK)",
     description:
-      "Download CareRing APK v1.0.5. Real-time sub-50ms family GPS radar, automatic crash detection, unlimited geofenced safe places, and Ghost Mode with zero subscriptions.",
+      "Download CareRing APK v1.0.6. Real-time sub-50ms family GPS radar, automatic crash detection, unlimited geofenced safe places, and Ghost Mode with zero subscriptions.",
     images: [
       {
         url: "/og-image.jpg",
@@ -115,7 +115,7 @@ export const metadata: Metadata = {
     creator: "@sahsisunny",
     title: "CareRing APK Download — Free Private Family GPS Tracker & Radar (Official APK)",
     description:
-      "Download CareRing APK v1.0.5. Sub-50ms live family radar, crash detection, unlimited places, and zero subscriptions.",
+      "Download CareRing APK v1.0.6. Sub-50ms live family radar, crash detection, unlimited places, and zero subscriptions.",
     images: [`${SITE_URL}/og-image.jpg`],
   },
   icons: {
@@ -146,11 +146,11 @@ export default function RootLayout({
         operatingSystem: "Android 8.0, Android 9.0, Android 10, Android 11, Android 12, Android 13, Android 14, Android 15",
         applicationCategory: "SafetyApplication",
         applicationSubCategory: "Family Safety GPS Tracker & Radar",
-        softwareVersion: "1.0.5",
+        softwareVersion: "1.0.6",
         fileFormat: "application/vnd.android.package-archive",
         fileSize: "83.36 MB",
         downloadUrl:
-          "https://github.com/sahsisunny/care-ring/releases/download/v1.0.5/CareRing-latest.apk",
+          "https://github.com/sahsisunny/care-ring/releases/download/v1.0.6/CareRing-latest.apk",
         installUrl: `${SITE_URL}/download`,
         offers: {
           "@type": "Offer",
@@ -170,7 +170,7 @@ export default function RootLayout({
         permissions:
           "ACCESS_FINE_LOCATION, ACCESS_BACKGROUND_LOCATION, ACTIVITY_RECOGNITION, POST_NOTIFICATIONS",
         releaseNotes:
-          "CareRing APK v1.0.5: Sub-50ms live family radar, automated crash detection, unlimited geofenced places, and Ghost Mode location cloaking.",
+          "CareRing APK v1.0.6: Sub-50ms live family radar, automated crash detection, unlimited geofenced places, and Ghost Mode location cloaking.",
         featureList: [
           "Sub-50ms live GPS family radar",
           "Automated vehicular crash impact detection (>3.5G)",

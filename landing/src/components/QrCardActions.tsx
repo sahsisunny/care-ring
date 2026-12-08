@@ -13,7 +13,7 @@ export interface QrCardActionsProps {
 }
 
 export function QrCardActions({
-  url = 'https://github.com/sahsisunny/care-ring/releases/download/v1.0.5/CareRing-latest.apk',
+  url = 'https://github.com/sahsisunny/care-ring/releases/download/v1.0.6/CareRing-latest.apk',
   title = 'CareRing',
   subtitle = 'Private Family GPS Radar & Safety',
   filename = 'CareRing-Share-QR-Card.png',

@@ -6,12 +6,12 @@ const SITE_URL =
   'https://care-ring.netlify.app';
 
 export const metadata: Metadata = {
-  title: 'Download CareRing APK v1.0.5 — Official Android Distribution',
+  title: 'Download CareRing APK v1.0.6 — Official Android Distribution',
   description:
-    'Download the official CareRing APK v1.0.5 for Android. Sub-50ms real-time GPS family sync, automatic crash detection, unlimited geofenced safe places, and Ghost Mode with zero subscriptions.',
+    'Download the official CareRing APK v1.0.6 for Android. Sub-50ms real-time GPS family sync, automatic crash detection, unlimited geofenced safe places, and Ghost Mode with zero subscriptions.',
   keywords: [
     'download CareRing APK',
-    'CareRing APK v1.0.5',
+    'CareRing APK v1.0.6',
     'CareRing latest APK download',
     'CareRing Android APK',
     'free family safety APK',
@@ -22,9 +22,9 @@ export const metadata: Metadata = {
     canonical: `${SITE_URL}/download`,
   },
   openGraph: {
-    title: 'Download CareRing APK v1.0.5 — Free Private Family GPS Tracker',
+    title: 'Download CareRing APK v1.0.6 — Free Private Family GPS Tracker',
     description:
-      'Download official CareRing APK v1.0.5 for Android. Free, private, open-source family radar with sub-50ms sync and crash detection.',
+      'Download official CareRing APK v1.0.6 for Android. Free, private, open-source family radar with sub-50ms sync and crash detection.',
     url: `${SITE_URL}/download`,
     type: 'website',
     images: [
@@ -32,7 +32,7 @@ export const metadata: Metadata = {
         url: '/og-image.jpg',
         width: 1200,
         height: 630,
-        alt: 'Download CareRing APK v1.0.5',
+        alt: 'Download CareRing APK v1.0.6',
       },
     ],
   },

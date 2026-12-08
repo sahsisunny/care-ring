@@ -26,7 +26,7 @@ export const dynamic = 'force-static';
 export const metadata: Metadata = {
   title: 'CareRing — Free Private Family GPS Tracker & Live Radar APK',
   description:
-    'Download CareRing APK v1.0.5. Free private family GPS tracker & radar. Sub-second live sync, automatic crash detection, unlimited geofenced safe places, and Ghost Mode with zero subscriptions and zero ads.',
+    'Download CareRing APK v1.0.6. Free private family GPS tracker & radar. Sub-second live sync, automatic crash detection, unlimited geofenced safe places, and Ghost Mode with zero subscriptions and zero ads.',
   keywords: [
     'CareRing',
     'CareRing APK',
@@ -61,8 +61,8 @@ export default function HomePage() {
           priceCurrency: 'USD',
         },
         downloadUrl:
-          'https://github.com/sahsisunny/care-ring/releases/download/v1.0.5/CareRing-latest.apk',
-        softwareVersion: '1.0.5',
+          'https://github.com/sahsisunny/care-ring/releases/download/v1.0.6/CareRing-latest.apk',
+        softwareVersion: "1.0.6",
         aggregateRating: {
           '@type': 'AggregateRating',
           ratingValue: '4.9',
@@ -95,7 +95,7 @@ export default function HomePage() {
         <div className="hero-centered-layout">
           <div className="clean-pill-badge">
             <span className="live-dot" />
-            <span>Official Release v1.0.5 • Universal Android APK</span>
+            <span>Official Release v1.0.6 • Universal Android APK</span>
           </div>
 
           <h1 className="hero-main-title">
@@ -110,17 +110,17 @@ export default function HomePage() {
           {/* Primary Action Buttons */}
           <div className="hero-cta-group">
             <a
-              href="https://github.com/sahsisunny/care-ring/releases/download/v1.0.5/CareRing-latest.apk"
+              href="https://github.com/sahsisunny/care-ring/releases/download/v1.0.6/CareRing-latest.apk"
               download
               className="btn-download-primary hero-btn-main"
-              title="Download official CareRing APK v1.0.5"
+              title="Download official CareRing APK v1.0.6"
             >
               <div className="btn-icon-wrap">
                 <Download size={22} />
               </div>
               <div className="btn-text-wrap">
                 <span className="btn-label-top">Download Free APK</span>
-                <span className="btn-label-sub">v1.0.5 • Universal Android (83.36 MB)</span>
+                <span className="btn-label-sub">v1.0.6 • Universal Android (83.36 MB)</span>
               </div>
             </a>
 

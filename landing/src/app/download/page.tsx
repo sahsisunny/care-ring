@@ -19,7 +19,7 @@ import { QRCodeDisplay } from '@/components/QRCodeDisplay';
 import { QrCardActions } from '@/components/QrCardActions';
 
 export const LATEST_APK_URL =
-  'https://github.com/sahsisunny/care-ring/releases/download/v1.0.5/CareRing-latest.apk';
+  'https://github.com/sahsisunny/care-ring/releases/download/v1.0.6/CareRing-latest.apk';
 
 const SHA256_HASH = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 
@@ -56,7 +56,7 @@ export default function DownloadPage() {
           <div className="hub-card-left">
             <div className="hub-release-badge">
               <span className="hub-badge-dot" />
-              <span>Version 1.0.5 (Build 105) • Production Signed</span>
+              <span>Version 1.0.6 (Build 9) • Production Signed</span>
             </div>
 
             <h2 className="hub-card-title">CareRing-latest.apk</h2>
@@ -85,7 +85,7 @@ export default function DownloadPage() {
                 href={LATEST_APK_URL}
                 download
                 className="btn-download-primary hub-btn"
-                title="Download official CareRing APK v1.0.5"
+                title="Download official CareRing APK v1.0.6"
               >
                 <div className="btn-icon-wrap">
                   <Download size={24} />
@@ -284,7 +284,36 @@ export default function DownloadPage() {
         <div className="changelog-list">
           <div className="changelog-item">
             <div className="changelog-meta">
-              <span className="changelog-ver">v1.0.5 (Latest)</span>
+              <span className="changelog-ver">v1.0.6 (Latest)</span>
+              <span className="changelog-date">Enterprise &amp; Play Store Release</span>
+            </div>
+            <ul className="changelog-bullets">
+              <li>
+                <Check size={13} style={{ display: 'inline', marginRight: '6px', color: 'var(--emerald)', verticalAlign: '-1px' }} />
+                Enterprise Pearl Light &amp; Obsidian Dark UI redesign across all screens
+              </li>
+              <li>
+                <Check size={13} style={{ display: 'inline', marginRight: '6px', color: 'var(--emerald)', verticalAlign: '-1px' }} />
+                Minimalistic Favorites-only Edge Radar with 360° bearing pointers
+              </li>
+              <li>
+                <Check size={13} style={{ display: 'inline', marginRight: '6px', color: 'var(--emerald)', verticalAlign: '-1px' }} />
+                Unified live member status &amp; speed across map, radar, profile, and chat
+              </li>
+              <li>
+                <Check size={13} style={{ display: 'inline', marginRight: '6px', color: 'var(--emerald)', verticalAlign: '-1px' }} />
+                Hardened kinematic safety detection &amp; Play Store Prominent Disclosure permissions
+              </li>
+              <li>
+                <Check size={13} style={{ display: 'inline', marginRight: '6px', color: 'var(--emerald)', verticalAlign: '-1px' }} />
+                Production Android O+ notification channels and enhanced Group &amp; Direct messaging
+              </li>
+            </ul>
+          </div>
+
+          <div className="changelog-item">
+            <div className="changelog-meta">
+              <span className="changelog-ver">v1.0.5</span>
               <span className="changelog-date">Production Release</span>
             </div>
             <ul className="changelog-bullets">

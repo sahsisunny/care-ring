@@ -106,7 +106,7 @@ export default function FeaturesPage() {
 
             <div style={{ marginTop: '24px', display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
               <Link href="/download" className="btn-primary">
-                <span>Download Free APK (v1.0.5) ↓</span>
+                <span>Download Free APK (v1.0.6) ↓</span>
               </Link>
               <Link href="/#calculator" className="btn-secondary">
                 <span>Calculate Family Savings →</span>

@@ -151,7 +151,7 @@ export default function InviteClientCard({ inviteCode }: InviteClientCardProps) 
         </button>
 
         <a
-          href="https://github.com/sahsisunny/care-ring/releases/download/v1.0.5/CareRing-latest.apk"
+          href="https://github.com/sahsisunny/care-ring/releases/download/v1.0.6/CareRing-latest.apk"
           download
           className="invite-btn-secondary"
         >
@@ -160,7 +160,7 @@ export default function InviteClientCard({ inviteCode }: InviteClientCardProps) 
             <polyline points="7 10 12 15 17 10" />
             <line x1="12" y1="15" x2="12" y2="3" />
           </svg>
-          Download CareRing APK (v1.0.5)
+          Download CareRing APK (v1.0.6)
         </a>
       </div>
 

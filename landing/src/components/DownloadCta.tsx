@@ -7,7 +7,7 @@ import { QRCodeDisplay } from '@/components/QRCodeDisplay';
 import { QrCardActions } from '@/components/QrCardActions';
 
 export const LATEST_APK_URL =
-  'https://github.com/sahsisunny/care-ring/releases/download/v1.0.5/CareRing-latest.apk';
+  'https://github.com/sahsisunny/care-ring/releases/download/v1.0.6/CareRing-latest.apk';
 
 const SHA256_HASH = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 
@@ -34,7 +34,7 @@ export function DownloadCta() {
           <div className="download-cta-main">
             <div className="release-pill">
               <span className="live-dot" />
-              <span>Official Release v1.0.5 • Universal Android APK</span>
+              <span>Official Release v1.0.6 • Universal Android APK</span>
             </div>
 
             <h2 className="download-cta-title">
@@ -50,7 +50,7 @@ export function DownloadCta() {
                 href={LATEST_APK_URL}
                 download
                 className="btn-download-primary"
-                title="Download official CareRing APK v1.0.5"
+                title="Download official CareRing APK v1.0.6"
               >
                 <div className="btn-icon-wrap">
                   <Download size={22} />

@@ -7,7 +7,7 @@ import { usePathname } from 'next/navigation';
 import { Sun, Moon, Download, X } from 'lucide-react';
 
 export const LATEST_APK_URL =
-  'https://github.com/sahsisunny/care-ring/releases/download/v1.0.5/CareRing-latest.apk';
+  'https://github.com/sahsisunny/care-ring/releases/download/v1.0.6/CareRing-latest.apk';
 
 export function Navbar() {
   const pathname = usePathname();
@@ -66,7 +66,7 @@ export function Navbar() {
             className="logo-image"
           />
           <span className="brand-text-title">CareRing</span>
-          <span className="brand-text-badge">v1.0.5</span>
+          <span className="brand-text-badge">v1.0.6</span>
         </Link>
 
         {/* Clean, essential desktop navigation links */}
@@ -174,7 +174,7 @@ export function Navbar() {
             style={{ color: isActive('/download') ? 'var(--primary)' : undefined }}
           >
             <span>Download CareRing APK</span>
-            <span style={{ fontSize: '11px', color: '#0284C7', fontWeight: 700 }}>v1.0.5 Release →</span>
+            <span style={{ fontSize: '11px', color: '#0284C7', fontWeight: 700 }}>v1.0.6 Release →</span>
           </Link>
           <Link
             href="/developers"
