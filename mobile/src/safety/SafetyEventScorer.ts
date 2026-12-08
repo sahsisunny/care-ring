@@ -44,6 +44,9 @@ export class SafetyEventScorer {
         case 'POSSIBLE_DISTRACTED_DRIVING':
           penalty = SafetyConfig.PENALTY_DISTRACTION;
           break;
+        case 'CRASH_DETECTED':
+          penalty = SafetyConfig.PENALTY_CRASH;
+          break;
       }
       score -= penalty;
     }
@@ -65,6 +68,7 @@ export class SafetyEventScorer {
       HARSH_CORNERING: 0,
       OVERSPEEDING: 0,
       POSSIBLE_DISTRACTED_DRIVING: 0,
+      CRASH_DETECTED: 0,
     };
 
     for (const evt of events) {

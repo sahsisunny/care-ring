@@ -30,6 +30,19 @@ export interface ThemePalette {
   ringPeach: string;
   ringNavy: string;
 
+  // Modern Enterprise Semantic Accents
+  accentCyan: string;
+  accentCyanSoft: string;
+  success: string;
+  successSoft: string;
+  warning: string;
+  warningSoft: string;
+  danger: string;
+  dangerSoft: string;
+  surfaceElevated: string;
+  surfaceSubtle: string;
+  borderFocus: string;
+
   // Status & Dynamics
   moving: string;
   movingDark: string;
@@ -55,7 +68,7 @@ export interface ThemePalette {
   batteryLow: string;
   batteryCharging: string;
 
-  // Neutrals, Surfaces, Cards (Flat UI)
+  // Neutrals, Surfaces, Cards
   background: string;
   canvas: string;
   card: string;
@@ -102,36 +115,45 @@ export interface ThemePalette {
 }
 
 const BASE_PALETTE = {
-  primary: '#4F46E5',
-  primaryDark: '#4338CA',
-  primaryLight: '#EEF2FF',
-  primarySoft: '#E0E7FF',
-  primaryBorder: '#C7D2FE',
+  primary: '#2563EB',
+  primaryDark: '#1D4ED8',
+  primaryLight: '#EFF6FF',
+  primarySoft: '#DBEAFE',
+  primaryBorder: '#BFDBFE',
 
-  ringCyan: '#00D2FE',
-  ringCoral: '#FF4B72',
-  ringPeach: '#FD9843',
-  ringNavy: '#0A0F1D',
+  ringCyan: '#06B6D4',
+  ringCoral: '#F43F5E',
+  ringPeach: '#FB923C',
+  ringNavy: '#070B14',
+
+  accentCyan: '#06B6D4',
+  accentCyanSoft: 'rgba(6, 182, 212, 0.12)',
+  success: '#10B981',
+  successSoft: 'rgba(16, 185, 129, 0.12)',
+  warning: '#F59E0B',
+  warningSoft: 'rgba(245, 158, 11, 0.12)',
+  danger: '#E11D48',
+  dangerSoft: 'rgba(225, 29, 72, 0.12)',
 
   moving: '#10B981',
   movingDark: '#059669',
   movingLight: '#ECFDF5',
-  stationary: '#4F46E5',
+  stationary: '#2563EB',
   offline: '#94A3B8',
 
-  sos: '#EF4444',
-  sosDark: '#DC2626',
-  sosLight: '#FEF2F2',
-  sosBorder: '#FCA5A5',
+  sos: '#E11D48',
+  sosDark: '#BE123C',
+  sosLight: '#FFF1F2',
+  sosBorder: '#FECDD3',
 
-  speeding: '#FF6B6B',
+  speeding: '#F43F5E',
   distracted: '#06B6D4',
-  rapidAccel: '#EC4899',
+  rapidAccel: '#A855F7',
   hardBraking: '#F59E0B',
 
-  batteryHigh: '#22C55E',
+  batteryHigh: '#10B981',
   batteryMed: '#F59E0B',
-  batteryLow: '#EF4444',
+  batteryLow: '#E11D48',
   batteryCharging: '#06B6D4',
 
   amberBadgeBg: '#FEF3C7',
@@ -154,98 +176,114 @@ export function getThemePalette(
   }
 
   // ──────────────────────────────────────────────────────────────────────
-  // DARK MODE FLAT UI (Solid midnight/slate surfaces, crisp borders)
+  // DARK MODE ENTERPRISE OBSIDIAN (Deep midnight surfaces, crisp borders)
   // ──────────────────────────────────────────────────────────────────────
   if (isDark) {
     return {
       ...BASE_PALETTE,
-      primary: '#6366F1',
-      primaryDark: '#4F46E5',
-      primaryLight: '#312E81',
-      primarySoft: '#1E1B4B',
-      primaryBorder: '#4338CA',
+      primary: '#3B82F6',
+      primaryDark: '#2563EB',
+      primaryLight: 'rgba(59, 130, 246, 0.16)',
+      primarySoft: 'rgba(59, 130, 246, 0.12)',
+      primaryBorder: 'rgba(59, 130, 246, 0.35)',
+
+      accentCyan: '#22D3EE',
+      accentCyanSoft: 'rgba(34, 211, 238, 0.14)',
+      success: '#10B981',
+      successSoft: 'rgba(16, 185, 129, 0.15)',
+      warning: '#FBBF24',
+      warningSoft: 'rgba(251, 191, 36, 0.15)',
+      danger: '#FB7185',
+      dangerSoft: 'rgba(251, 113, 133, 0.16)',
+      surfaceElevated: '#162033',
+      surfaceSubtle: '#0B101E',
+      borderFocus: '#60A5FA',
 
       // Canvas & Surfaces
-      background: '#0B0F19',
-      canvas: '#0F172A',
-      card: '#1E293B',
-      cardBorder: '#334155',
-      cardInnerBorder: '#475569',
+      background: '#060913',
+      canvas: '#0A0F1D',
+      card: '#0F172A',
+      cardBorder: 'rgba(255, 255, 255, 0.085)',
+      cardInnerBorder: 'rgba(255, 255, 255, 0.12)',
 
       // Tiles & Lists
-      tileBg: '#1E293B',
-      tileBorder: '#334155',
-      tileBgElevated: '#334155',
-      tileActiveBorder: '#6366F1',
-      modalCardBg: '#1E293B',
+      tileBg: '#0F172A',
+      tileBorder: 'rgba(255, 255, 255, 0.085)',
+      tileBgElevated: '#162033',
+      tileActiveBorder: '#3B82F6',
+      modalCardBg: '#0F172A',
 
       // Typography
       textMain: '#F8FAFC',
       textSecondary: '#CBD5E1',
       textMuted: '#94A3B8',
-      divider: '#334155',
+      divider: 'rgba(255, 255, 255, 0.075)',
 
-      // Flat surfaces (no glass)
-      glassSurface: '#1E293B',
-      glassWhite: '#334155',
-      glassDark: '#0F172A',
-      glassBorder: '#334155',
+      // Flat surfaces
+      glassSurface: '#131C31',
+      glassWhite: '#1E293B',
+      glassDark: '#060913',
+      glassBorder: 'rgba(255, 255, 255, 0.1)',
       glassGlow: 'transparent',
-      overlay: 'rgba(0, 0, 0, 0.75)',
+      overlay: 'rgba(2, 6, 16, 0.78)',
       blurTint: 'dark',
       blurIntensity: 0,
 
       glassSpecularTop: 'transparent',
       glassSpecularBottom: 'transparent',
       glassRefractionTint: 'transparent',
-      glassScrimBg: '#1E293B',
+      glassScrimBg: '#0F172A',
       glassShimmer: 'transparent',
 
-      inputBg: '#0F172A',
-      inputBorder: '#334155',
-      iconBg: '#334155',
+      inputBg: '#0A0F1D',
+      inputBorder: 'rgba(255, 255, 255, 0.14)',
+      iconBg: '#162033',
       statusBar: 'light',
     };
   }
 
   // ──────────────────────────────────────────────────────────────────────
-  // LIGHT MODE FLAT UI (Solid crisp slate surfaces, clean structure)
+  // LIGHT MODE ENTERPRISE PEARL (Crisp clean surfaces, subtle elevation)
   // ──────────────────────────────────────────────────────────────────────
   return {
     ...BASE_PALETTE,
-    primary: '#4F46E5',
-    primaryDark: '#4338CA',
-    primaryLight: '#EEF2FF',
-    primarySoft: '#E0E7FF',
-    primaryBorder: '#C7D2FE',
+    primary: '#2563EB',
+    primaryDark: '#1D4ED8',
+    primaryLight: '#EFF6FF',
+    primarySoft: '#DBEAFE',
+    primaryBorder: '#BFDBFE',
+
+    surfaceElevated: '#FFFFFF',
+    surfaceSubtle: '#F1F5F9',
+    borderFocus: '#2563EB',
 
     // Canvas & Surfaces
-    background: '#F1F5F9',
-    canvas: '#F8FAFC',
+    background: '#F4F6FA',
+    canvas: '#EAEFF7',
     card: '#FFFFFF',
-    cardBorder: '#E2E8F0',
-    cardInnerBorder: '#CBD5E1',
+    cardBorder: '#E5E9F2',
+    cardInnerBorder: '#D8E0EE',
 
     // Tiles & Lists
-    tileBg: '#F8FAFC',
-    tileBorder: '#E2E8F0',
+    tileBg: '#FFFFFF',
+    tileBorder: '#E5E9F2',
     tileBgElevated: '#FFFFFF',
-    tileActiveBorder: '#4F46E5',
+    tileActiveBorder: '#2563EB',
     modalCardBg: '#FFFFFF',
 
     // Typography
-    textMain: '#0F172A',
+    textMain: '#0B1220',
     textSecondary: '#334155',
     textMuted: '#64748B',
-    divider: '#E2E8F0',
+    divider: '#EDF1F7',
 
-    // Flat surfaces (no glass)
+    // Flat surfaces
     glassSurface: '#FFFFFF',
     glassWhite: '#FFFFFF',
-    glassDark: '#0F172A',
+    glassDark: '#0B1220',
     glassBorder: '#E2E8F0',
     glassGlow: 'transparent',
-    overlay: 'rgba(15, 23, 42, 0.5)',
+    overlay: 'rgba(11, 18, 32, 0.52)',
     blurTint: 'default',
     blurIntensity: 0,
 
@@ -257,7 +295,7 @@ export function getThemePalette(
 
     inputBg: '#F8FAFC',
     inputBorder: '#CBD5E1',
-    iconBg: '#EEF2FF',
+    iconBg: '#EFF6FF',
     statusBar: 'dark',
   };
 }

@@ -8,6 +8,7 @@ import { ActivityType, GpsReading, MotionFeatures, MotionReading } from '../acti
 import { AccelerationDetector } from './AccelerationDetector';
 import { BrakingDetector } from './BrakingDetector';
 import { CorneringDetector } from './CorneringDetector';
+import { CrashDetector } from './CrashDetector';
 import { DistractionDetector } from './DistractionDetector';
 import { OverspeedDetector } from './OverspeedDetector';
 import { SafetyConfig } from './SafetyConfig';
@@ -32,11 +33,13 @@ export class SafetyDetectionEngine {
   private corneringDetector = new CorneringDetector();
   private overspeedDetector = new OverspeedDetector();
   private distractionDetector = new DistractionDetector();
+  private crashDetector = new CrashDetector();
 
   private stateMachine = new SafetyEventStateMachine();
   private eventManager = new SafetyEventManager();
 
   private isEnabled = true;
+  private crashDetectionEnabled = true;
   private notificationsEnabled = true;
   private contextualSpeedLimit?: number;
 
@@ -71,8 +74,17 @@ export class SafetyDetectionEngine {
     this.corneringDetector.reset();
     this.overspeedDetector.reset();
     this.distractionDetector.reset();
+    this.crashDetector.reset();
     this.stateMachine.reset();
     this.eventManager.reset();
+    this.contextualSpeedLimit = undefined;
+    this.latestMotion = null;
+    this.latestMotionFeatures = null;
+    this.lastHeading = 0;
+    this.lastHeadingChange = 0;
+    this.lastGpsReading = null;
+    this.currentActivity = 'STATIONARY';
+    this.currentActivityConfidence = 0.9;
     this.lastConfirmedEvent = undefined;
     this.sessionDistanceKm = 0;
     this.sessionDrivingTimeSec = 0;
@@ -86,6 +98,17 @@ export class SafetyDetectionEngine {
 
   public isSafetyDetectionEnabled(): boolean {
     return this.isEnabled;
+  }
+
+  public setCrashDetectionEnabled(enabled: boolean): void {
+    this.crashDetectionEnabled = enabled;
+    if (!enabled) {
+      this.crashDetector.reset();
+    }
+  }
+
+  public isCrashDetectionEnabled(): boolean {
+    return this.crashDetectionEnabled;
   }
 
   public setNotificationsEnabled(enabled: boolean): void {
@@ -110,6 +133,9 @@ export class SafetyDetectionEngine {
     if (features) {
       this.latestMotionFeatures = features;
     }
+    if (this.isEnabled && this.crashDetectionEnabled) {
+      this.crashDetector.feedMotion(reading);
+    }
   }
 
   /**
@@ -125,42 +151,91 @@ export class SafetyDetectionEngine {
   ): SafetyEvent | null {
     if (!this.isEnabled) return null;
 
-    this.lastGpsReading = gps;
-    this.currentActivity = activity;
-    this.currentActivityConfidence = activityConfidence;
-
-    const isVehicle =
-      SafetyConfig.VALID_VEHICLE_ACTIVITIES.includes(activity) &&
-      gps.speed >= SafetyConfig.MIN_VEHICLE_SPEED_KMH;
-
-    // Track driving session time & distance
-    this.updateDrivingMetrics(gps, isVehicle);
-
-    if (gps.heading !== undefined && this.lastGpsReading) {
-      this.lastHeadingChange = Math.abs(
-        CorneringDetector.angularDelta(this.lastHeading, gps.heading)
-      );
-      this.lastHeading = gps.heading;
+    if (
+      typeof gps.latitude !== 'number' ||
+      !Number.isFinite(gps.latitude) ||
+      typeof gps.longitude !== 'number' ||
+      !Number.isFinite(gps.longitude)
+    ) {
+      return null;
     }
 
-    // Evaluate all 5 detectors
-    const accelRes = this.accelerationDetector.evaluate(gps, this.latestMotion, isVehicle);
-    const brakeRes = this.brakingDetector.evaluate(gps, this.latestMotion, isVehicle);
-    const cornerRes = this.corneringDetector.evaluate(gps, this.latestMotion, isVehicle);
+    const safeSpeed =
+      typeof gps.speed === 'number' && Number.isFinite(gps.speed) ? Math.max(0, gps.speed) : 0;
+    const safeHeading =
+      typeof gps.heading === 'number' && Number.isFinite(gps.heading) ? gps.heading : undefined;
+    const safeAccuracy =
+      typeof gps.accuracy === 'number' && Number.isFinite(gps.accuracy) ? gps.accuracy : undefined;
+    const safeTimestamp =
+      typeof gps.timestamp === 'number' && Number.isFinite(gps.timestamp) && gps.timestamp > 0
+        ? gps.timestamp
+        : Date.now();
+
+    const sanitizedGps: GpsReading = {
+      ...gps,
+      speed: safeSpeed,
+      heading: safeHeading,
+      accuracy: safeAccuracy,
+      timestamp: safeTimestamp,
+    };
+
+    const hadPrevGps = this.lastGpsReading !== null;
+    this.lastGpsReading = sanitizedGps;
+    this.currentActivity = activity;
+    this.currentActivityConfidence = Number.isFinite(activityConfidence) ? activityConfidence : 0.9;
+
+    const isVehicleActivity = SafetyConfig.VALID_VEHICLE_ACTIVITIES.includes(activity);
+    const isVehicle = isVehicleActivity && safeSpeed >= SafetyConfig.MIN_VEHICLE_SPEED_KMH;
+    const isBrakingVehicle =
+      isVehicle || (isVehicleActivity && this.brakingDetector.isTrackingCandidate());
+
+    // Track driving session time & distance
+    this.updateDrivingMetrics(sanitizedGps, isVehicle);
+
+    if (safeHeading !== undefined) {
+      if (hadPrevGps) {
+        const delta = Math.abs(CorneringDetector.angularDelta(this.lastHeading, safeHeading));
+        if (Number.isFinite(delta)) {
+          this.lastHeadingChange = delta;
+        }
+      }
+      this.lastHeading = safeHeading;
+    }
+
+    // Evaluate Crash Detector first (highest priority, life-safety critical)
+    const crashRes = this.crashDetectionEnabled
+      ? this.crashDetector.evaluate(sanitizedGps, this.latestMotion, isVehicleActivity, activity)
+      : ({
+          detected: false,
+          status: 'NONE',
+          type: 'CRASH_DETECTED',
+          confidence: 0,
+          severity: 'LOW',
+          magnitude: 0,
+          duration: 0,
+          evidence: ['Crash detection disabled'],
+          sourceSignals: ['ACCELEROMETER', 'GPS'],
+        } as DetectorResult);
+
+    // Evaluate all 5 driving safety detectors
+    const accelRes = this.accelerationDetector.evaluate(sanitizedGps, this.latestMotion, isVehicle);
+    const brakeRes = this.brakingDetector.evaluate(sanitizedGps, this.latestMotion, isBrakingVehicle);
+    const cornerRes = this.corneringDetector.evaluate(sanitizedGps, this.latestMotion, isVehicle);
     const overspeedRes = this.overspeedDetector.evaluate(
-      gps,
+      sanitizedGps,
       this.contextualSpeedLimit,
       isVehicle
     );
     const distractRes = this.distractionDetector.evaluate(
-      gps,
+      sanitizedGps,
       this.latestMotion,
       this.latestMotionFeatures,
       isVehicle,
-      activityConfidence
+      this.currentActivityConfidence
     );
 
     const detectorResults: DetectorResult[] = [
+      crashRes,
       accelRes,
       brakeRes,
       cornerRes,
@@ -178,48 +253,48 @@ export class SafetyDetectionEngine {
         const isSuppressed = this.eventManager.shouldSuppressDueToCooldown(
           res.type,
           res.severity,
-          gps.timestamp
+          sanitizedGps.timestamp
         );
 
         if (!isSuppressed) {
           const event: SafetyEvent = {
-            id: `evt_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+            id: `evt_${sanitizedGps.timestamp}_${Math.random().toString(36).substring(2, 7)}`,
             userId,
             circleId,
             type: res.type,
             severity: res.severity,
             confidence: res.confidence,
-            timestamp: gps.timestamp || Date.now(),
-            latitude: gps.latitude,
-            longitude: gps.longitude,
-            speed: Math.round(gps.speed * 10) / 10,
+            timestamp: sanitizedGps.timestamp,
+            latitude: sanitizedGps.latitude,
+            longitude: sanitizedGps.longitude,
+            speed: Math.round(sanitizedGps.speed * 10) / 10,
             duration: res.duration,
             evidence: res.evidence,
             sourceSignals: res.sourceSignals,
             speedBefore: res.extra?.speedBefore,
             speedAfter: res.extra?.speedAfter,
             acceleration: res.extra?.acceleration,
-            heading: gps.heading,
+            heading: sanitizedGps.heading,
             headingChange: res.extra?.headingChange,
             speedLimit: res.extra?.speedLimit,
             excessSpeed: res.extra?.excessSpeed,
             metadata: res.extra,
-            createdAt: new Date(gps.timestamp || Date.now()).toISOString(),
+            createdAt: new Date(sanitizedGps.timestamp).toISOString(),
           };
 
-          this.stateMachine.transitionToConfirmed(res.type, gps.timestamp);
+          this.stateMachine.transitionToConfirmed(res.type, sanitizedGps.timestamp);
           this.eventManager.recordConfirmedEvent(event);
           this.lastConfirmedEvent = event;
           confirmedEventToEmit = event;
 
           // Transition to cooldown
           const cooldownDuration = this.getCooldownForType(res.type);
-          this.stateMachine.transitionToCooldown(cooldownDuration, gps.timestamp);
+          this.stateMachine.transitionToCooldown(cooldownDuration, sanitizedGps.timestamp);
 
           SafetyLogger.log({
             activity,
-            speed: gps.speed,
-            gpsAccuracy: gps.accuracy,
+            speed: sanitizedGps.speed,
+            gpsAccuracy: sanitizedGps.accuracy,
             acceleration: res.extra?.acceleration,
             candidate: res.type,
             confidence: res.confidence,
@@ -232,8 +307,8 @@ export class SafetyDetectionEngine {
         hasPotential = true;
         SafetyLogger.log({
           activity,
-          speed: gps.speed,
-          gpsAccuracy: gps.accuracy,
+          speed: sanitizedGps.speed,
+          gpsAccuracy: sanitizedGps.accuracy,
           candidate: res.type,
           confidence: res.confidence,
           action: 'POTENTIAL_EVENT',
@@ -244,13 +319,13 @@ export class SafetyDetectionEngine {
 
     if (!confirmedEventToEmit) {
       if (hasPotential) {
-        this.stateMachine.transitionToPotential('HARD_BRAKING', gps.timestamp);
+        this.stateMachine.transitionToPotential('HARD_BRAKING', sanitizedGps.timestamp);
       } else if (this.stateMachine.getState() !== 'COOLDOWN') {
-        this.stateMachine.transitionToNormal(gps.timestamp);
+        this.stateMachine.transitionToNormal(sanitizedGps.timestamp);
       }
     }
 
-    this.notifyDebugState(accelRes, brakeRes, cornerRes, overspeedRes, distractRes);
+    this.notifyDebugState(accelRes, brakeRes, cornerRes, overspeedRes, distractRes, crashRes);
     return confirmedEventToEmit;
   }
 
@@ -294,6 +369,8 @@ export class SafetyDetectionEngine {
       rapidAcceleration: 'No',
       harshCornering: 'No',
       possibleDistraction: 'No',
+      crashDetected: this.crashDetector.hasActiveImpact() ? 'Potential' : 'No',
+      peakImpactG: this.crashDetector.getPeakImpactG(),
       currentSafetyState: this.stateMachine.getState(),
       lastConfirmedEvent: this.lastConfirmedEvent,
       activeCooldowns: this.eventManager.getActiveCooldowns(),
@@ -305,7 +382,8 @@ export class SafetyDetectionEngine {
     brake: DetectorResult,
     corner: DetectorResult,
     overspeed: DetectorResult,
-    distract: DetectorResult
+    distract: DetectorResult,
+    crash?: DetectorResult
   ): void {
     if (this.debugListeners.size === 0) return;
 
@@ -329,6 +407,8 @@ export class SafetyDetectionEngine {
       rapidAcceleration: toLabel(accel),
       harshCornering: toLabel(corner),
       possibleDistraction: toLabel(distract),
+      crashDetected: crash ? toLabel(crash) : 'No',
+      peakImpactG: crash?.extra?.peakImpactG ?? this.crashDetector.getPeakImpactG(),
       currentSafetyState: this.stateMachine.getState(),
       lastConfirmedEvent: this.lastConfirmedEvent,
       activeCooldowns: this.eventManager.getActiveCooldowns(),
@@ -395,6 +475,8 @@ export class SafetyDetectionEngine {
         return SafetyConfig.COOLDOWN_OVERSPEEDING_MS;
       case 'POSSIBLE_DISTRACTED_DRIVING':
         return SafetyConfig.COOLDOWN_DISTRACTION_MS;
+      case 'CRASH_DETECTED':
+        return SafetyConfig.COOLDOWN_CRASH_MS;
       default:
         return 15000;
     }

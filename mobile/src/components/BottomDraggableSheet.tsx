@@ -21,7 +21,7 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons, Feather, MaterialIcons } from '@expo/vector-icons';
-import { MemberData, formatSinceTime, formatLastSeenTime, isMemberMoving } from '../models/Member';
+import { MemberData, formatSinceTime, formatLastSeenTime, isMemberMoving, getUnifiedMemberStatus } from '../models/Member';
 import { safeParseDate } from '../utils/dateUtils';
 import { Circle } from '../models/Circle';
 import { Avatar } from './Avatar';
@@ -1517,6 +1517,7 @@ const BottomDraggableSheetInner: React.FC<BottomDraggableSheetProps> = ({
         hiddenTranslateY={HIDDEN_TRANSLATE_Y}
         isExpanded={isExpanded}
         isSelfInBubble={isSelfInBubble}
+        hasOverflowAvatar={Boolean(selectedMember)}
         mapBearing={mapBearing}
         onCheckInTapped={onCheckInTapped}
         onGhostModeTapped={handleGhostModeTapped}
@@ -1578,17 +1579,16 @@ const BottomDraggableSheetInner: React.FC<BottomDraggableSheetProps> = ({
               effectiveMember.activityType !== 'stationary' &&
               effectiveMember.activityType !== 'unknown'
             );
-            const isSelectedMoving = !isMemberStale && effSpeed >= 1.8 && (effSpeed > 3.5 || hasMovingActivity || (effectiveMember.isMoving && !effectiveMember.isStationary));
-            const selectedActivity = !isMemberStale && (
-              placeInfo.activity ||
-              (isSelectedMoving
-                ? getMovementActivity(effectiveMember.speed, effectiveMember.isStationary, effectiveMember.activityType)
-                : null)
-            );
+            const unifiedDetailStatus = getUnifiedMemberStatus(effectiveMember, {
+              isSelf: isMemberSelf,
+              unit: distancePrefs.unit,
+            });
+            const isSelectedMoving = !isMemberStale && unifiedDetailStatus.isMoving;
+            const selectedActivity = !isMemberStale ? (placeInfo.activity || unifiedDetailStatus.activity) : null;
 
-            const headerStatusText = selectedActivity
-              ? 'In motion'
-              : formatSinceTime(effectiveMember);
+            const headerStatusText = !isMemberStale && unifiedDetailStatus.isMoving
+              ? unifiedDetailStatus.label
+              : unifiedDetailStatus.sinceText;
 
             const showNick = Boolean(
               detailDisplay.secondary &&
@@ -1795,7 +1795,7 @@ const BottomDraggableSheetInner: React.FC<BottomDraggableSheetProps> = ({
                   showsVerticalScrollIndicator={false}
                   contentContainerStyle={[
                     styles.memberDetailScroll,
-                    { paddingBottom: 88 + Math.max(insets.bottom, 16) },
+                    { paddingBottom: 120 + Math.max(insets.bottom, 20) },
                   ]}
                   onScrollBeginDrag={() => {
                     setIsHorizontalScrollEnabled(false);
@@ -1833,24 +1833,12 @@ const BottomDraggableSheetInner: React.FC<BottomDraggableSheetProps> = ({
                             <Text style={[styles.sketchLocationText, { color: colors.textMain }]} numberOfLines={1} ellipsizeMode="tail">
                               {placeInfo.title}
                             </Text>
-                            {Boolean(placeInfo.subtitle && placeInfo.subtitle !== placeInfo.title) && (
+                            {Boolean(placeInfo.subtitle && placeInfo.subtitle !== placeInfo.title && !placeInfo.activity) && (
                               <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 3 }}>
-                                {placeInfo.activity && (
-                                  <AnimatedActivityEmoji
-                                    activity={placeInfo.activity}
-                                    size={12}
-                                    style={{ marginRight: 4 }}
-                                  />
-                                )}
                                 <Text
                                   style={[
                                     styles.sketchLocationSubText,
-                                    {
-                                      color: placeInfo.activity
-                                        ? (isDark ? '#A5B4FC' : '#4F46E5')
-                                        : colors.textMuted,
-                                      fontWeight: placeInfo.activity ? '600' : 'normal',
-                                    },
+                                    { color: colors.textMuted },
                                   ]}
                                   numberOfLines={1}
                                   ellipsizeMode="tail"
@@ -1877,10 +1865,9 @@ const BottomDraggableSheetInner: React.FC<BottomDraggableSheetProps> = ({
                         </View>
                       </View>
 
-                      {/* Distance / Nearby Row */}
-                      {!isMemberSelf && (
-                        isSamePlaceOrNearby && proximityInfo ? (
-                          proximityInfo.isAtHomeTogether ? (
+                      {/* Proximity Badge Row (only shown when together / nearby, distance is in Telemetry Grid below) */}
+                      {!isMemberSelf && isSamePlaceOrNearby && proximityInfo && (
+                        proximityInfo.isAtHomeTogether ? (
                             <View
                               style={[
                                 styles.sketchDistanceFullRow,
@@ -1956,38 +1943,70 @@ const BottomDraggableSheetInner: React.FC<BottomDraggableSheetProps> = ({
                               </Text>
                             </View>
                           )
-                        ) : (
-                          distInfo && !isNearby && (
-                            <View
-                              style={[
-                                styles.sketchDistanceFullRow,
-                                {
-                                  backgroundColor: isDark ? 'rgba(124, 58, 237, 0.14)' : '#F5F3FF',
-                                  borderColor: isDark ? 'rgba(124, 58, 237, 0.3)' : '#DDD6FE',
-                                },
-                              ]}
-                            >
-                              <Ionicons
-                                name={(TRANSPORT_MODES[distancePrefs.mode]?.icon as any) || 'car'}
-                                size={14}
-                                color={colors.primary}
-                              />
-                              <Text style={[styles.sketchDistanceText, { color: colors.primary }]} numberOfLines={1} ellipsizeMode="tail">
-                                {distInfo.formattedDistance.replace(/\s+away\s+away/gi, ' away')} {distInfo.etaText ? `• ~${distInfo.etaText}` : ''}
-                              </Text>
-                            </View>
-                          )
-                        )
                       )}
+                    </View>
+
+                    {/* 2-Column Live Telemetry Grid */}
+                    <View style={styles.telemetryGridRow}>
+                      <View
+                        style={[
+                          styles.telemetryGridTile,
+                          { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder },
+                        ]}
+                      >
+                        <View style={styles.telemetryTileHeader}>
+                          <Ionicons
+                            name={selectedActivity ? 'speedometer' : 'pause-circle'}
+                            size={15}
+                            color={selectedActivity ? colors.success : colors.primary}
+                          />
+                          <Text style={[styles.telemetryTileLabel, { color: colors.textMuted }]}>
+                            STATUS
+                          </Text>
+                        </View>
+                        <Text style={[styles.telemetryTileValue, { color: colors.textMain }]} numberOfLines={1}>
+                          {unifiedDetailStatus.isMoving
+                            ? unifiedDetailStatus.label
+                            : placeInfo.isAtHome
+                            ? 'At Home'
+                            : unifiedDetailStatus.label}
+                        </Text>
+                      </View>
+
+                      <View
+                        style={[
+                          styles.telemetryGridTile,
+                          { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder },
+                        ]}
+                      >
+                        <View style={styles.telemetryTileHeader}>
+                          <Ionicons
+                            name={isMemberSelf ? batt.icon : 'navigate'}
+                            size={15}
+                            color={isMemberSelf ? batt.color : colors.accentCyan}
+                          />
+                          <Text style={[styles.telemetryTileLabel, { color: colors.textMuted }]}>
+                            {isMemberSelf ? 'BATTERY' : 'DISTANCE'}
+                          </Text>
+                        </View>
+                        <Text style={[styles.telemetryTileValue, { color: colors.textMain }]} numberOfLines={1}>
+                          {isMemberSelf
+                            ? `${batt.levelText}${effectiveMember.isCharging ? ' ⚡' : ''}`
+                            : `${distInfo?.compactDistance || 'Nearby'}${distInfo?.etaText ? ` • ~${distInfo.etaText}` : ''}`}
+                        </Text>
+                      </View>
                     </View>
 
                     {/* Timeline Block */}
                     <TouchableOpacity
                       activeOpacity={0.8}
-                      onPress={() => onViewTimeline?.(effectiveMember)}
+                      onPress={() => {
+                        hapticService.light();
+                        onViewTimeline?.(effectiveMember);
+                      }}
                       style={[styles.timelineHeroRow, { backgroundColor: colors.tileBg, borderColor: colors.tileBorder }, webGlassTile]}
                     >
-                      <View style={[styles.timelineHeroIcon, { backgroundColor: isDark ? 'rgba(124, 58, 237, 0.25)' : '#EDE9FE' }]}>
+                      <View style={[styles.timelineHeroIcon, { backgroundColor: colors.primaryLight }]}>
                         <Feather name="rotate-ccw" size={18} color={colors.primary} />
                       </View>
                       <View style={{ flex: 1 }}>
@@ -2013,25 +2032,28 @@ const BottomDraggableSheetInner: React.FC<BottomDraggableSheetProps> = ({
                       <View
                         style={[
                           styles.clipboardIcon,
-                          { backgroundColor: isDark ? 'rgba(124, 58, 237, 0.25)' : '#EDE9FE' },
+                          { backgroundColor: colors.primaryLight },
                         ]}
                       >
                         <Ionicons name="shield-checkmark" size={24} color={colors.primary} />
                       </View>
                       <View style={{ flex: 1 }}>
-                        <Text style={[styles.driverCardTitle, { color: colors.textMain }]}>Drive & Safety Activity</Text>
-                        <Text style={[styles.driverCardSubtitle, { color: colors.textSecondary }]}>Speed tracking, trip insights & safe habits</Text>
+                        <Text style={[styles.driverCardTitle, { color: colors.textMain }]}>Drive &amp; Safety Activity</Text>
+                        <Text style={[styles.driverCardSubtitle, { color: colors.textSecondary }]}>Speed tracking, trip insights &amp; safe habits</Text>
                       </View>
                     </View>
 
                     {/* Speeding Log */}
                     <TouchableOpacity
                       activeOpacity={0.75}
-                      onPress={() => onViewSpeeding?.(effectiveMember)}
+                      onPress={() => {
+                        hapticService.light();
+                        onViewSpeeding?.(effectiveMember);
+                      }}
                       style={[styles.driverReportRow, { borderTopColor: colors.divider }]}
                     >
-                      <View style={[styles.driverEventIcon, { backgroundColor: isDark ? 'rgba(239, 68, 68, 0.2)' : '#FEE2E2' }]}>
-                        <Ionicons name="speedometer-outline" size={18} color={Colors.speeding} />
+                      <View style={[styles.driverEventIcon, { backgroundColor: colors.dangerSoft }]}>
+                        <Ionicons name="speedometer-outline" size={18} color={colors.speeding} />
                       </View>
                       <View style={{ flex: 1 }}>
                         <Text style={[styles.driverEventName, { color: colors.textMain }]}>Speeding Events</Text>
@@ -2314,6 +2336,69 @@ const BottomDraggableSheetInner: React.FC<BottomDraggableSheetProps> = ({
                   <Ionicons name="chevron-down" size={12} color={colors.textMuted} />
                 </TouchableOpacity>
               </View>
+            </View>
+
+            {/* Quick Action Strip for Home Sheet (unique actions, no duplicates with map HUD) */}
+            <View style={styles.homeQuickStrip}>
+              {onCheckInTapped && (
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  onPress={() => {
+                    hapticService.light();
+                    onCheckInTapped();
+                  }}
+                  style={[
+                    styles.homeQuickChip,
+                    { backgroundColor: colors.primaryLight, borderColor: colors.primaryBorder },
+                  ]}
+                >
+                  <Ionicons name="location" size={14} color={colors.primary} />
+                  <Text style={[styles.homeQuickChipText, { color: colors.primary }]}>Check In</Text>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={() => {
+                  hapticService.light();
+                  onCenterAll();
+                }}
+                style={[
+                  styles.homeQuickChip,
+                  { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder },
+                ]}
+              >
+                <Ionicons name="scan-outline" size={13} color={colors.textMain} />
+                <Text style={[styles.homeQuickChipText, { color: colors.textMain }]}>Fit Map</Text>
+              </TouchableOpacity>
+              {selfMember && (
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  onPress={() => {
+                    hapticService.light();
+                    handleGhostModeTapped();
+                  }}
+                  style={[
+                    styles.homeQuickChip,
+                    isSelfInBubble
+                      ? { backgroundColor: colors.dangerSoft, borderColor: colors.sosBorder }
+                      : { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder },
+                  ]}
+                >
+                  <Ionicons
+                    name={isSelfInBubble ? 'eye-off' : 'eye-off-outline'}
+                    size={13}
+                    color={isSelfInBubble ? colors.sos : colors.textMain}
+                  />
+                  <Text
+                    style={[
+                      styles.homeQuickChipText,
+                      { color: isSelfInBubble ? colors.sos : colors.textMain },
+                    ]}
+                  >
+                    {isSelfInBubble ? 'Ghost On' : 'Ghost Mode'}
+                  </Text>
+                </TouchableOpacity>
+              )}
             </View>
 
             {/* 4. Bento Member Cards Scroll View */}
@@ -2793,13 +2878,13 @@ const BottomDraggableSheetInner: React.FC<BottomDraggableSheetProps> = ({
             style={[
               styles.floatingProfileDock,
               {
-                bottom: Math.max(insets.bottom, 16),
-                backgroundColor: isDark ? 'rgba(30, 41, 59, 0.94)' : 'rgba(255, 255, 255, 0.96)',
-                borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(0, 0, 0, 0.08)',
+                bottom: 0,
+                paddingBottom: Math.max(insets.bottom, 14),
+                backgroundColor: colors.card,
+                borderTopColor: colors.cardBorder,
                 opacity: dockOpacity,
                 transform: [{ translateY: dockTranslateY }],
               },
-              webGlassPill,
             ]}
           >
             <ScrollView
@@ -2846,20 +2931,10 @@ const BottomDraggableSheetInner: React.FC<BottomDraggableSheetProps> = ({
                     <Ionicons name="location-sharp" size={13} color={colors.primary} />
                     <Text style={[styles.profileDockActionBtnText, { color: colors.textMain }]}>I'm Here</Text>
                   </TouchableOpacity>
-
-                  {/* Timeline */}
-                  <TouchableOpacity
-                    activeOpacity={0.75}
-                    onPress={() => onViewTimeline?.(dockMember)}
-                    style={[styles.profileDockActionBtn, { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#F1F5F9', borderColor: colors.cardBorder }]}
-                  >
-                    <Feather name="rotate-ccw" size={12} color={colors.textSecondary} />
-                    <Text style={[styles.profileDockActionBtnText, { color: colors.textSecondary }]}>Timeline</Text>
-                  </TouchableOpacity>
                 </>
               ) : (
                 <>
-                  {/* Directions: Always shown for other members with distance & ETA */}
+                  {/* Directions */}
                   <TouchableOpacity
                     activeOpacity={0.75}
                     onPress={() => {
@@ -2878,8 +2953,8 @@ const BottomDraggableSheetInner: React.FC<BottomDraggableSheetProps> = ({
                       styles.profileDockActionBtn,
                       styles.profileDockDirectionBtn,
                       {
-                        backgroundColor: isDark ? 'rgba(99, 102, 241, 0.16)' : '#EEF2FF',
-                        borderColor: isDark ? 'rgba(99, 102, 241, 0.40)' : '#C7D2FE',
+                        backgroundColor: colors.primaryLight,
+                        borderColor: colors.primaryBorder,
                       },
                     ]}
                   >
@@ -2888,7 +2963,7 @@ const BottomDraggableSheetInner: React.FC<BottomDraggableSheetProps> = ({
                       style={[styles.profileDockActionBtnText, { color: colors.primary }]}
                       numberOfLines={1}
                     >
-                      {dockDirectionDetails}
+                      Directions
                     </Text>
                   </TouchableOpacity>
 
@@ -2913,16 +2988,6 @@ const BottomDraggableSheetInner: React.FC<BottomDraggableSheetProps> = ({
                   >
                     <Ionicons name="call-outline" size={12.5} color={colors.textMain} />
                     <Text style={[styles.profileDockActionBtnText, { color: colors.textMain }]}>Call</Text>
-                  </TouchableOpacity>
-
-                  {/* Timeline */}
-                  <TouchableOpacity
-                    activeOpacity={0.75}
-                    onPress={() => onViewTimeline?.(dockMember)}
-                    style={[styles.profileDockActionBtn, { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#F1F5F9', borderColor: colors.cardBorder }]}
-                  >
-                    <Feather name="rotate-ccw" size={12} color={colors.textSecondary} />
-                    <Text style={[styles.profileDockActionBtnText, { color: colors.textSecondary }]}>Timeline</Text>
                   </TouchableOpacity>
                 </>
               )}
@@ -4639,17 +4704,16 @@ const styles = StyleSheet.create({
   },
   floatingProfileDock: {
     position: 'absolute',
-    left: 14,
-    right: 14,
-    borderRadius: 22,
-    borderWidth: 1,
-    paddingVertical: 7,
-    paddingHorizontal: 6,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.18,
-    shadowRadius: 14,
-    elevation: 10,
+    left: 0,
+    right: 0,
+    borderTopWidth: 1,
+    paddingTop: 10,
+    paddingHorizontal: 14,
+    shadowColor: '#0B1220',
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    elevation: 12,
     zIndex: 120,
     flexDirection: 'row',
     alignItems: 'center',
@@ -4677,6 +4741,56 @@ const styles = StyleSheet.create({
   profileDockActionBtnText: {
     fontSize: 12.5,
     fontWeight: '700',
+  },
+  homeQuickStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+  },
+  homeQuickChip: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  homeQuickChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  telemetryGridRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 12,
+  },
+  telemetryGridTile: {
+    flex: 1,
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
+  },
+  telemetryTileHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginBottom: 4,
+  },
+  telemetryTileLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.7,
+  },
+  telemetryTileValue: {
+    fontSize: 14,
+    fontWeight: '800',
+    letterSpacing: -0.2,
   },
 });
 

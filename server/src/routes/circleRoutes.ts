@@ -1972,7 +1972,7 @@ export async function circleRoutes(fastify: FastifyInstance) {
       id: z.string().optional(),
       userId: z.string().min(1),
       circleId: z.string().optional(),
-      type: z.enum(['RAPID_ACCELERATION', 'HARD_BRAKING', 'HARSH_CORNERING', 'OVERSPEEDING', 'POSSIBLE_DISTRACTED_DRIVING']),
+      type: z.enum(['RAPID_ACCELERATION', 'HARD_BRAKING', 'HARSH_CORNERING', 'OVERSPEEDING', 'POSSIBLE_DISTRACTED_DRIVING', 'CRASH_DETECTED']),
       severity: z.enum(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']),
       confidence: z.number().min(0).max(1),
       timestamp: z.number().default(() => Date.now()),
@@ -2077,6 +2077,18 @@ export async function circleRoutes(fastify: FastifyInstance) {
             title = '⚠️ Possible Distraction';
             message = `Possible distracted driving detected for ${userName}.`;
             break;
+          case 'CRASH_DETECTED': {
+            const peakG = data.metadata?.peakImpactG ?? data.acceleration ?? 3.5;
+            title = '🚨 Crash Impact Detected';
+            message = `${userName} may have been in a vehicular crash (${Number(peakG).toFixed(1)}G impact).`;
+            if (typeof data.latitude === 'number' && typeof data.longitude === 'number') {
+              try {
+                await query('DELETE FROM member_bubbles WHERE user_id = $1', [userUuid]);
+                roomManager.broadcastBubbleStatus(data.circleId, data.userId, null, 0, data.latitude, data.longitude);
+              } catch (_) {}
+            }
+            break;
+          }
         }
 
         roomManager.broadcastToCircle(
@@ -2911,6 +2923,13 @@ export async function circleRoutes(fastify: FastifyInstance) {
     const rapidAccelEvents: any[] = [];
     const trips: any[] = [];
 
+    let lastRapidAccelMs = 0;
+    let lastHardBrakeMs = 0;
+    let lastSpeedingMs = 0;
+    let overspeedStartMs = 0;
+    let overspeedSamples = 0;
+    let overspeedPeak = 0;
+
     let currentTripPoints: [number, number][] = [];
     let currentTripStart: any = null;
     let currentTripDistance = 0;
@@ -2921,58 +2940,89 @@ export async function circleRoutes(fastify: FastifyInstance) {
     for (let i = 0; i < historyRows.length; i++) {
       const fix = historyRows[i];
       const spd = Number(fix.speed) || 0;
-      if (spd > topSpeedKm) topSpeedKm = Math.round(spd);
+      const fixTimeMs = new Date(fix.recorded_at).getTime();
+      // Ignore stationary GPS jitter (< 15 km/h) for driving top speed
+      if (spd >= 15 && spd > topSpeedKm) topSpeedKm = Math.round(spd);
 
       if (i > 0) {
         const prev = historyRows[i - 1];
         const dist = haversineKm(prev.lat, prev.lng, fix.lat, fix.lng);
-        const timeDiffHours = (new Date(fix.recorded_at).getTime() - new Date(prev.recorded_at).getTime()) / 3600000;
+        const timeDiffHours = (fixTimeMs - new Date(prev.recorded_at).getTime()) / 3600000;
         if (dist > 0.005 && (timeDiffHours <= 0 || (dist / timeDiffHours) < 180)) {
           totalDistanceKm += dist;
         }
 
         const prevSpd = Number(prev.speed) || 0;
-        const timeDiffSec = (new Date(fix.recorded_at).getTime() - new Date(prev.recorded_at).getTime()) / 1000;
-        if (timeDiffSec > 0 && timeDiffSec <= 10) {
+        const timeDiffSec = (fixTimeMs - new Date(prev.recorded_at).getTime()) / 1000;
+        if (timeDiffSec >= 0.5 && timeDiffSec <= 6) {
           const speedDelta = spd - prevSpd;
-          if (speedDelta >= 18) {
+          const accelMs2 = (speedDelta / 3.6) / timeDiffSec;
+          // Rapid acceleration: a >= 3.0 m/s² (<= 12.0 m/s² anti-spike), gain >= 8 km/h, 15s cooldown
+          if (accelMs2 >= 3.0 && accelMs2 <= 12.0 && speedDelta >= 8 && spd >= 10 && fixTimeMs - lastRapidAccelMs >= 15000) {
+            lastRapidAccelMs = fixTimeMs;
             rapidAccelEvents.push({
               id: `ra_${fix.recorded_at}_${i}`,
               timestamp: fix.recorded_at,
               timeFormatted: new Date(fix.recorded_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              gForce: Math.min(0.65, Math.round(((speedDelta / 3.6) / (timeDiffSec * 9.81)) * 100) / 100),
+              gForce: Math.round((accelMs2 / 9.81) * 100) / 100,
+              speedBefore: Math.round(prevSpd),
+              speedAfter: Math.round(spd),
               address: fix.resolved_address || 'Road',
+              evidence: [`Δv/Δt = +${accelMs2.toFixed(2)} m/s² (${Math.round(prevSpd)} → ${Math.round(spd)} km/h in ${timeDiffSec.toFixed(1)}s)`],
             });
-          } else if (speedDelta <= -18) {
+          // Hard braking: a <= -3.5 m/s² (>= -14.0 m/s² anti-spike), drop >= 10 km/h from >= 20 km/h, 15s cooldown
+          } else if (accelMs2 <= -3.5 && accelMs2 >= -14.0 && speedDelta <= -10 && prevSpd >= 20 && fixTimeMs - lastHardBrakeMs >= 15000) {
+            lastHardBrakeMs = fixTimeMs;
             hardBrakingEvents.push({
               id: `hb_${fix.recorded_at}_${i}`,
               timestamp: fix.recorded_at,
               timeFormatted: new Date(fix.recorded_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              gForce: Math.min(0.75, Math.round(((-speedDelta / 3.6) / (timeDiffSec * 9.81)) * 100) / 100),
+              gForce: Math.round((Math.abs(accelMs2) / 9.81) * 100) / 100,
               speedBeforeBrake: Math.round(prevSpd),
               speedAfterBrake: Math.round(spd),
               address: fix.resolved_address || 'Intersection',
               latitude: fix.lat,
               longitude: fix.lng,
+              evidence: [`Δv/Δt = ${accelMs2.toFixed(2)} m/s² (${Math.round(prevSpd)} → ${Math.round(spd)} km/h in ${timeDiffSec.toFixed(1)}s)`],
             });
             currentTripHardBraking++;
           }
         }
       }
 
-      if (spd > 65) {
-        speedingEvents.push({
-          id: `sp_${fix.recorded_at}_${i}`,
-          timestamp: fix.recorded_at,
-          timeFormatted: new Date(fix.recorded_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          speed: Math.round(spd),
-          speedLimit: 50,
-          excessSpeed: Math.round(spd - 50),
-          address: fix.resolved_address || 'Main Road',
-          latitude: fix.lat,
-          longitude: fix.lng,
-        });
-        currentTripSpeeding++;
+      // Sustained overspeeding: > 70 km/h (60 km/h default + 10 km/h buffer) for >= 5s across >= 2 fixes, 30s cooldown
+      if (spd > 70) {
+        if (overspeedStartMs === 0) {
+          overspeedStartMs = fixTimeMs;
+          overspeedSamples = 1;
+          overspeedPeak = spd;
+        } else {
+          overspeedSamples++;
+          overspeedPeak = Math.max(overspeedPeak, spd);
+        }
+        if (overspeedSamples >= 2 && fixTimeMs - overspeedStartMs >= 5000 && fixTimeMs - lastSpeedingMs >= 30000) {
+          lastSpeedingMs = fixTimeMs;
+          speedingEvents.push({
+            id: `sp_${fix.recorded_at}_${i}`,
+            timestamp: fix.recorded_at,
+            timeFormatted: new Date(fix.recorded_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            speed: Math.round(overspeedPeak),
+            speedLimit: 60,
+            excessSpeed: Math.round(overspeedPeak - 60),
+            address: fix.resolved_address || 'Main Road',
+            latitude: fix.lat,
+            longitude: fix.lng,
+            evidence: [`Sustained ${Math.round(overspeedPeak)} km/h (>70 km/h threshold) over ${Math.round((fixTimeMs - overspeedStartMs) / 1000)}s`],
+          });
+          currentTripSpeeding++;
+          overspeedStartMs = 0;
+          overspeedSamples = 0;
+          overspeedPeak = 0;
+        }
+      } else {
+        overspeedStartMs = 0;
+        overspeedSamples = 0;
+        overspeedPeak = 0;
       }
 
       if (spd > 3.0) {
@@ -3059,6 +3109,7 @@ export async function circleRoutes(fastify: FastifyInstance) {
 
     const harshCorneringEvents: any[] = [];
     const dbDistractedEvents: any[] = [];
+    const crashEvents: any[] = [];
 
     for (const se of safetyEventsDb) {
       const item = {
@@ -3104,6 +3155,13 @@ export async function circleRoutes(fastify: FastifyInstance) {
           ...item,
           durationSec: se.duration || 10,
         });
+      } else if (se.event_type === 'CRASH_DETECTED') {
+        crashEvents.push({
+          ...item,
+          speedBefore: se.speed_before || se.speed,
+          speedAfter: se.speed_after || 0,
+          peakImpactG: se.metadata?.peakImpactG || se.acceleration || 3.5,
+        });
       }
     }
 
@@ -3113,6 +3171,7 @@ export async function circleRoutes(fastify: FastifyInstance) {
     const uniqueSp = Array.from(new Map(speedingEvents.map(e => [e.id || e.timestamp, e])).values());
     const uniqueHc = Array.from(new Map(harshCorneringEvents.map(e => [e.id || e.timestamp, e])).values());
     const uniqueDi = Array.from(new Map(dbDistractedEvents.map(e => [e.id || e.timestamp, e])).values());
+    const uniqueCrash = Array.from(new Map(crashEvents.map(e => [e.id || e.timestamp, e])).values());
 
     // Transparent scoring model (Section 23 of Safety Detection Layer)
     // Base: 100
@@ -3123,6 +3182,7 @@ export async function circleRoutes(fastify: FastifyInstance) {
     weeklyScore -= uniqueHc.length * 4;
     weeklyScore -= uniqueSp.length * 4;
     weeklyScore -= uniqueDi.length * 10;
+    weeklyScore -= uniqueCrash.length * 25;
     weeklyScore = Math.max(50, Math.min(100, weeklyScore));
 
     const safeMilesPct = trips.length > 0
@@ -3161,6 +3221,10 @@ export async function circleRoutes(fastify: FastifyInstance) {
       harshCornering: {
         count: uniqueHc.length,
         events: uniqueHc,
+      },
+      crash: {
+        count: uniqueCrash.length,
+        events: uniqueCrash,
       },
       trips,
     };

@@ -7,13 +7,14 @@ import { Platform, Linking } from 'react-native';
 import { isRunningInExpoGo } from 'expo';
 import { getBackendWsUrl } from './backendUrl';
 import { activityDetectionEngine } from '../activity';
-import { safetyDetectionEngine } from '../safety';
+import { safetyDetectionEngine, SafetyConfig } from '../safety';
 import { safetyService } from './SafetyService';
 
 const BACKGROUND_LOCATION_TASK = 'CARERING_BACKGROUND_LOCATION_TASK';
 const SESSION_STORAGE_KEY = '@carering_auth_session';
 const TRACKING_PREF_KEY = '@carering_background_tracking_enabled';
 const PERMISSION_PROMPTED_STORAGE_KEY = '@carering_permissions_prompted_once_v1';
+const BG_DISCLOSURE_ACCEPTED_KEY = '@carering_bg_location_disclosure_accepted_v1';
 
 export interface PermissionsStatus {
   foregroundLocation: boolean;
@@ -22,6 +23,10 @@ export interface PermissionsStatus {
   activityRecognition: boolean;
   allGranted: boolean;
   isExpoGo?: boolean;
+  foregroundCanAskAgain?: boolean;
+  backgroundCanAskAgain?: boolean;
+  notificationsCanAskAgain?: boolean;
+  activityCanAskAgain?: boolean;
 }
 
 let PedometerModule: any = null;
@@ -101,7 +106,26 @@ if (!isRunningInExpoGo() && Platform.OS !== 'web') {
       circleId
     );
     if (safetyEvent) {
-      safetyService.syncSafetyEvent(safetyEvent, httpBase).catch(() => {});
+      if (safetyEvent.type === 'CRASH_DETECTED') {
+        try {
+          await AsyncStorage.setItem(
+            SafetyConfig.STORAGE_KEY_PENDING_CRASH,
+            JSON.stringify(safetyEvent)
+          );
+          await SafeNotifications.scheduleNotificationAsync({
+            content: {
+              title: '🚨 Possible Crash Detected',
+              body: 'Tap to confirm you are okay or Emergency SOS will be sent to your Circle in 20s.',
+              data: { type: 'CRASH_DETECTED', eventId: safetyEvent.id },
+              sound: true,
+              priority: 'max',
+            },
+            trigger: null,
+          });
+        } catch (_) {}
+      } else {
+        safetyService.syncSafetyEvent(safetyEvent, httpBase).catch(() => {});
+      }
     }
 
         const isConfirming =
@@ -231,23 +255,29 @@ class BackgroundLocationService {
       const notif = await SafeNotifications.getPermissionsAsync();
 
       const foregroundLocation = fg.status === 'granted';
+      const foregroundCanAskAgain = fg.canAskAgain ?? true;
       // In Expo Go on iOS, Apple strictly blocks background location ("Always").
       // Foreground location is the maximum available permission in Expo Go.
       let backgroundLocation = false;
+      let backgroundCanAskAgain = true;
       if (inExpoGo && Platform.OS === 'ios') {
         backgroundLocation = foregroundLocation;
       } else {
         const bg = await Location.getBackgroundPermissionsAsync();
         backgroundLocation = bg.status === 'granted';
+        backgroundCanAskAgain = bg.canAskAgain ?? true;
       }
 
       const notifications = notif.granted || notif.status === 'granted';
+      const notificationsCanAskAgain = (notif as any).canAskAgain ?? true;
 
       let activityRecognition = false;
+      let activityCanAskAgain = true;
       try {
         if (PedometerModule?.getPermissionsAsync) {
           const act = await PedometerModule.getPermissionsAsync();
           activityRecognition = act.status === 'granted' || act.granted;
+          activityCanAskAgain = act.canAskAgain ?? true;
         } else {
           activityRecognition = true;
         }
@@ -262,6 +292,10 @@ class BackgroundLocationService {
         activityRecognition,
         allGranted: foregroundLocation && backgroundLocation && notifications && activityRecognition,
         isExpoGo: inExpoGo,
+        foregroundCanAskAgain,
+        backgroundCanAskAgain,
+        notificationsCanAskAgain,
+        activityCanAskAgain,
       };
     } catch (err) {
       console.warn('[BackgroundLocationService] checkPermissions error:', err);
@@ -274,6 +308,94 @@ class BackgroundLocationService {
         isExpoGo: isRunningInExpoGo(),
       };
     }
+  }
+
+  public async hasAcceptedBackgroundDisclosure(): Promise<boolean> {
+    try {
+      const val = await AsyncStorage.getItem(BG_DISCLOSURE_ACCEPTED_KEY);
+      return val === 'true';
+    } catch {
+      return false;
+    }
+  }
+
+  public async acceptBackgroundDisclosure(): Promise<void> {
+    try {
+      await AsyncStorage.setItem(BG_DISCLOSURE_ACCEPTED_KEY, 'true');
+    } catch {}
+  }
+
+  public async requestNotificationsPermission(): Promise<PermissionsStatus> {
+    try {
+      const current = await SafeNotifications.getPermissionsAsync();
+      if (!(current.granted || current.status === 'granted')) {
+        if ((current as any).canAskAgain === false) {
+          this.openSystemSettings();
+        } else {
+          await SafeNotifications.requestPermissionsAsync({
+            ios: { allowAlert: true, allowBadge: true, allowSound: true },
+          });
+        }
+      }
+    } catch (_) {}
+    return this.checkPermissions();
+  }
+
+  public async requestForegroundLocationPermission(): Promise<PermissionsStatus> {
+    try {
+      const current = await Location.getForegroundPermissionsAsync();
+      if (current.status !== 'granted') {
+        if (current.canAskAgain === false) {
+          this.openSystemSettings();
+        } else {
+          await Location.requestForegroundPermissionsAsync();
+        }
+      }
+    } catch (_) {}
+    return this.checkPermissions();
+  }
+
+  public async requestBackgroundLocationPermission(): Promise<PermissionsStatus> {
+    try {
+      const fg = await Location.getForegroundPermissionsAsync();
+      if (fg.status !== 'granted') {
+        const fgReq = await Location.requestForegroundPermissionsAsync();
+        if (fgReq.status !== 'granted') {
+          if (fgReq.canAskAgain === false) this.openSystemSettings();
+          return this.checkPermissions();
+        }
+      }
+      if (Platform.OS !== 'web' && !(isRunningInExpoGo() && Platform.OS === 'ios')) {
+        const bg = await Location.getBackgroundPermissionsAsync();
+        if (bg.status !== 'granted') {
+          if (bg.canAskAgain === false) {
+            this.openSystemSettings();
+          } else {
+            const bgRes = await Location.requestBackgroundPermissionsAsync();
+            if (bgRes.status === 'granted' && !isRunningInExpoGo()) {
+              await this.startTracking();
+            }
+          }
+        }
+      }
+    } catch (_) {}
+    return this.checkPermissions();
+  }
+
+  public async requestActivityRecognitionPermission(): Promise<PermissionsStatus> {
+    try {
+      if (PedometerModule?.getPermissionsAsync && PedometerModule?.requestPermissionsAsync) {
+        const current = await PedometerModule.getPermissionsAsync();
+        if (!(current.status === 'granted' || current.granted)) {
+          if (current.canAskAgain === false) {
+            this.openSystemSettings();
+          } else {
+            await PedometerModule.requestPermissionsAsync();
+          }
+        }
+      }
+    } catch (_) {}
+    return this.checkPermissions();
   }
 
   /**

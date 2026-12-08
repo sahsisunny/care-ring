@@ -22,6 +22,14 @@ export class BrakingDetector {
     this.maxDecelRecorded = 0;
   }
 
+  public isTrackingCandidate(): boolean {
+    return (
+      this.consecutiveCount > 0 ||
+      (this.history.length > 0 &&
+        this.history[this.history.length - 1].speed >= SafetyConfig.HARD_BRAKING_MIN_SPEED_KMH)
+    );
+  }
+
   public evaluate(
     gps: GpsReading,
     motion?: MotionReading | null,
@@ -61,6 +69,28 @@ export class BrakingDetector {
       };
     }
 
+    // Reset candidate if there is a stale gap (> 5s) or non-monotonic timestamp
+    if (this.history.length > 0) {
+      const last = this.history[this.history.length - 1];
+      const gapSec = (currentTime - last.timestamp) / 1000;
+      if (gapSec <= 0.15) {
+        return {
+          detected: false,
+          status: 'NONE',
+          type: 'HARD_BRAKING',
+          confidence: 0,
+          severity: 'LOW',
+          magnitude: 0,
+          duration: 0,
+          evidence: ['Duplicate or out-of-order GPS timestamp ignored'],
+          sourceSignals: ['GPS'],
+        };
+      }
+      if (gapSec > 5.0) {
+        this.reset();
+      }
+    }
+
     this.history.push({ speed: currentSpeed, timestamp: currentTime });
     if (this.history.length > 6) {
       this.history.shift();
@@ -81,7 +111,7 @@ export class BrakingDetector {
     }
 
     const prev = this.history[this.history.length - 2];
-    const dt = Math.max(0.2, (currentTime - prev.timestamp) / 1000);
+    const dt = (currentTime - prev.timestamp) / 1000;
     const dvMs = (currentSpeed - prev.speed) / 3.6;
     const accelMs2 = dvMs / dt; // negative value for deceleration
 
@@ -89,12 +119,27 @@ export class BrakingDetector {
     let motionAgrees = false;
     const sourceSignals: SafetySignalSource[] = ['GPS'];
     if (motion) {
-      // Dynamic braking deceleration surge
       const dynamicMag = Math.abs(motion.magnitude - 1.0);
       if (dynamicMag > 0.3 || Math.abs(motion.y) > 0.35) {
         motionAgrees = true;
         sourceSignals.push('ACCELEROMETER');
       }
+    }
+
+    // Anti-spike guard: reject unphysical GPS deceleration (> 25.0 m/s² ≈ 2.55g) without IMU corroboration
+    if (accelMs2 < -25.0 && !motionAgrees) {
+      this.reset();
+      return {
+        detected: false,
+        status: 'NONE',
+        type: 'HARD_BRAKING',
+        confidence: 0,
+        severity: 'LOW',
+        magnitude: 0,
+        duration: 0,
+        evidence: [`Rejected unphysical GPS speed drop (${accelMs2.toFixed(1)} m/s² without accelerometer)`],
+        sourceSignals,
+      };
     }
 
     const threshold = SafetyConfig.HARD_BRAKING_THRESHOLD_MS2; // -3.5 m/s²
@@ -113,10 +158,17 @@ export class BrakingDetector {
       }
 
       this.consecutiveCount++;
-      const duration = Math.max(0.5, (currentTime - this.candidateStartTime) / 1000);
+      const durationMs = currentTime - this.candidateStartTime;
+      const duration = Math.max(0.5, durationMs / 1000);
+      const speedDrop = this.speedAtCandidateStart - currentSpeed;
 
-      // Require multiple samples over time (Section 3 & Section 11)
-      if (this.consecutiveCount >= SafetyConfig.HARD_BRAKING_MIN_SAMPLES) {
+      // Require multiple samples, sustained duration (>= 500ms), and >= 6 km/h speed drop
+      if (
+        this.consecutiveCount >= SafetyConfig.HARD_BRAKING_MIN_SAMPLES &&
+        durationMs >= 500 &&
+        speedDrop >= 6.0
+      ) {
+        const gForce = Math.round((this.maxDecelRecorded / 9.81) * 100) / 100;
         const severity = this.maxDecelRecorded >= Math.abs(SafetyConfig.HARD_BRAKING_CRITICAL_MS2) ? 'HIGH' : 'MEDIUM';
         const confidence = Math.min(
           0.98,
@@ -135,9 +187,9 @@ export class BrakingDetector {
           magnitude: Math.round(this.maxDecelRecorded * 100) / 100,
           duration: Math.round(duration * 10) / 10,
           evidence: [
-            `Deceleration -${this.maxDecelRecorded.toFixed(1)} m/s² exceeds ${threshold} m/s² threshold`,
-            `Speed dropped from ${this.speedAtCandidateStart.toFixed(0)} to ${currentSpeed.toFixed(0)} km/h across ${this.consecutiveCount} samples`,
-            motionAgrees ? 'Accelerometer confirms sudden negative pitch deceleration' : 'Kinematic speed derivative confirmed',
+            `Kinematic Δv/Δt = -${this.maxDecelRecorded.toFixed(2)} m/s² (${gForce.toFixed(2)}g) exceeds ${threshold} m/s²`,
+            `Speed dropped from ${this.speedAtCandidateStart.toFixed(0)} to ${currentSpeed.toFixed(0)} km/h (-${speedDrop.toFixed(0)} km/h) over ${duration.toFixed(1)}s (${this.consecutiveCount} samples)`,
+            motionAgrees ? 'Accelerometer confirms sudden negative pitch deceleration' : 'Multi-sample GPS kinematic derivative confirmed',
           ],
           sourceSignals,
           extra: {

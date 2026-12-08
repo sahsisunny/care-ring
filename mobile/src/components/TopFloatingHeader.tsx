@@ -94,10 +94,10 @@ const TopFloatingHeaderInner: React.FC<TopFloatingHeaderProps> = ({
     return null;
   }
 
-  // 3. Normal Map View: Family Switcher on Left Top Corner, Message Chat on Right Top Corner
+  // 3. Normal Map View: Circle Command Switcher on Left, Alerts + Chat on Right
   return (
     <View style={[styles.topContainer, { top: topOffset }]} pointerEvents="box-none">
-      {/* Top-Left Corner: Circle Selector Dropdown (Google Maps rounded rectangle design) */}
+      {/* Top-Left Corner: Circle Command Switcher */}
       <TouchableOpacity
         activeOpacity={0.85}
         onPress={() => {
@@ -108,38 +108,84 @@ const TopFloatingHeaderInner: React.FC<TopFloatingHeaderProps> = ({
         accessibilityLabel="Switch family circle"
       >
         {selectedCircle?.badgeEmoji ? (
-          <Text style={{ fontSize: 16 }}>{selectedCircle.badgeEmoji}</Text>
+          <View style={[styles.circleBadgeWrap, { backgroundColor: colors.primaryLight }]}>
+            <Text style={{ fontSize: 15 }}>{selectedCircle.badgeEmoji}</Text>
+          </View>
         ) : selectedCircle?.initials ? (
-          <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: selectedCircle.color || colors.primary, alignItems: 'center', justifyContent: 'center' }}>
-            <Text style={{ fontSize: 10, fontWeight: '900', color: '#FFFFFF' }}>{selectedCircle.initials}</Text>
+          <View
+            style={[
+              styles.circleBadgeWrap,
+              { backgroundColor: selectedCircle.color || colors.primary },
+            ]}
+          >
+            <Text style={{ fontSize: 11, fontWeight: '800', color: '#FFFFFF' }}>
+              {selectedCircle.initials}
+            </Text>
           </View>
         ) : (
-          <Ionicons name="people" size={17} color={colors.primary} />
+          <View style={[styles.circleBadgeWrap, { backgroundColor: colors.primaryLight }]}>
+            <Ionicons name="people" size={16} color={colors.primary} />
+          </View>
         )}
-        {isLoading && !selectedCircle ? (
-          <Skeleton width={64} height={14} borderRadius={7} style={{ marginVertical: 3 }} />
-        ) : (
-          <Text style={[styles.circleNameText, { color: colors.textMain }]} numberOfLines={1}>
-            {selectedCircle ? selectedCircle.name : 'Select Circle'}
-          </Text>
-        )}
-        <Ionicons name="chevron-down" size={15} color={colors.primary} />
+
+        <View style={styles.circleTitleCol}>
+          {isLoading && !selectedCircle ? (
+            <Skeleton width={76} height={14} borderRadius={7} />
+          ) : (
+            <>
+              <Text style={[styles.circleNameText, { color: colors.textMain }]} numberOfLines={1}>
+                {selectedCircle ? selectedCircle.name : 'Select Circle'}
+              </Text>
+              <Text style={[styles.circleSubText, { color: colors.textMuted }]} numberOfLines={1}>
+                {selectedCircle
+                  ? `${circleMemberCount ?? 1} ${circleMemberCount === 1 ? 'member' : 'members'} • Live`
+                  : 'Create or join'}
+              </Text>
+            </>
+          )}
+        </View>
+        <Ionicons name="chevron-down" size={15} color={colors.textMuted} />
       </TouchableOpacity>
 
-      {/* Top-Right Corner: Message Chat Button (shown only when user is in a family group) */}
-      {Boolean(selectedCircle) && (
+      {/* Top-Right Corner: Alerts Bell + Circle Chat */}
+      <View style={styles.rightActionsRow} pointerEvents="box-none">
         <TouchableOpacity
           activeOpacity={0.85}
           onPress={() => {
             hapticService.light();
-            onChatTapped();
+            onAlertsTapped();
           }}
           style={[styles.circleIconButton, dynamicCardStyle, dynamicElevation]}
-          accessibilityLabel="Circle Chat"
+          accessibilityLabel="Safety alerts inbox"
         >
-          <Ionicons name="chatbubble-ellipses" size={20} color={colors.primary} />
+          <Ionicons
+            name={unreadAlertCount > 0 ? 'notifications' : 'notifications-outline'}
+            size={20}
+            color={unreadAlertCount > 0 ? colors.sos : colors.textMain}
+          />
+          {unreadAlertCount > 0 && (
+            <View style={[styles.badgePill, { borderColor: colors.card, backgroundColor: colors.sos }]}>
+              <Text style={styles.badgeText}>
+                {unreadAlertCount > 9 ? '9+' : unreadAlertCount}
+              </Text>
+            </View>
+          )}
         </TouchableOpacity>
-      )}
+
+        {Boolean(selectedCircle) && (
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() => {
+              hapticService.light();
+              onChatTapped();
+            }}
+            style={[styles.circleIconButton, dynamicCardStyle, dynamicElevation]}
+            accessibilityLabel="Circle Chat"
+          >
+            <Ionicons name="chatbubble-ellipses" size={20} color={colors.primary} />
+          </TouchableOpacity>
+        )}
+      </View>
     </View>
   );
 };
@@ -159,36 +205,53 @@ const styles = StyleSheet.create({
   circleIconButton: {
     width: 44,
     height: 44,
-    borderRadius: 12,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1.5,
+    borderWidth: 1,
     zIndex: 10001,
-    elevation: 5,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.12,
-    shadowRadius: 6,
+    elevation: 4,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
   },
   circleSelectorPillLeft: {
-    height: 44,
+    height: 46,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-    paddingHorizontal: 14,
-    borderRadius: 12,
-    borderWidth: 1.5,
-    maxWidth: 200,
-    elevation: 5,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.12,
-    shadowRadius: 6,
+    gap: 9,
+    paddingLeft: 8,
+    paddingRight: 13,
+    borderRadius: 23,
+    borderWidth: 1,
+    maxWidth: 220,
+    elevation: 4,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
+  },
+  circleBadgeWrap: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  circleTitleCol: {
+    justifyContent: 'center',
+    maxWidth: 132,
   },
   circleNameText: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '800',
-    maxWidth: 130,
+    letterSpacing: -0.2,
+  },
+  circleSubText: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    marginTop: -1,
   },
   circleAvatarBadge: {
     width: 32,

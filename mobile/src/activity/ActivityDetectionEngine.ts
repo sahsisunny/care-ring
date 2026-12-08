@@ -193,6 +193,7 @@ export class ActivityDetectionEngine {
   }
 
   private adjustSamplingRate(targetHz: number): void {
+    if (!this.isRunning) return;
     if (this.currentSamplingHz === targetHz) return;
     this.currentSamplingHz = targetHz;
     this.startMotionSensors(targetHz);

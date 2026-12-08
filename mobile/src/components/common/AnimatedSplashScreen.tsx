@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
+import Constants from 'expo-constants';
 
 const { width } = Dimensions.get('window');
 
@@ -249,7 +250,9 @@ export function AnimatedSplashScreen({ isAppReady, onFinish }: AnimatedSplashScr
       <Animated.View style={[styles.footer, { opacity: contentOpacity }]}>
         <View style={styles.securityPill}>
           <Ionicons name="shield-checkmark" size={13} color="#00D2FE" style={{ marginRight: 6 }} />
-          <Text style={styles.footerText}>TLS 1.3 Encrypted Telemetry • v1.0.0</Text>
+          <Text style={styles.footerText}>
+            TLS 1.3 Encrypted Telemetry • v{Constants.expoConfig?.version || '1.0.5'}
+          </Text>
         </View>
       </Animated.View>
     </Animated.View>
@@ -259,7 +262,7 @@ export function AnimatedSplashScreen({ isAppReady, onFinish }: AnimatedSplashScr
 const styles = StyleSheet.create({
   container: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: '#0A0F1D',
+    backgroundColor: '#060913',
     zIndex: 9999,
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -272,7 +275,7 @@ const styles = StyleSheet.create({
     width: 280,
     height: 280,
     borderRadius: 140,
-    backgroundColor: 'rgba(79, 70, 229, 0.16)',
+    backgroundColor: 'rgba(37, 99, 235, 0.2)',
     filter: Platform.OS === 'web' ? 'blur(60px)' : undefined,
   },
   ambientBottomGlow: {
@@ -282,7 +285,7 @@ const styles = StyleSheet.create({
     width: 260,
     height: 260,
     borderRadius: 130,
-    backgroundColor: 'rgba(0, 210, 254, 0.12)',
+    backgroundColor: 'rgba(34, 211, 238, 0.14)',
     filter: Platform.OS === 'web' ? 'blur(60px)' : undefined,
   },
   centerContent: {
@@ -377,7 +380,7 @@ const styles = StyleSheet.create({
   },
   progressBarFill: {
     height: '100%',
-    backgroundColor: '#6366F1',
+    backgroundColor: '#3B82F6',
     borderRadius: 2,
   },
   stageText: {

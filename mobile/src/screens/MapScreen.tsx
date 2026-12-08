@@ -42,6 +42,9 @@ import {
   TriggerSOSModal,
   IncomingSOSAlertModal,
 } from '../components/modals/EmergencySOSModal';
+import { CrashCountdownModal } from '../components/modals/CrashCountdownModal';
+import { safetyDetectionEngine, SafetyConfig, SafetyEvent } from '../safety';
+import { safetyService } from '../services/SafetyService';
 import { GroupChatModal } from '../components/modals/GroupChatModal';
 import { DirectChatModal } from '../components/modals/DirectChatModal';
 import { MemberTimelineModal } from '../components/modals/MemberTimelineModal';
@@ -218,6 +221,8 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [showFeaturesCatalog, setShowFeaturesCatalog] = useState(false);
   const [showTriggerSOS, setShowTriggerSOS] = useState(false);
+  const [pendingCrashEvent, setPendingCrashEvent] = useState<SafetyEvent | null>(null);
+  const [showCrashCountdown, setShowCrashCountdown] = useState(false);
   const [incomingSOS, setIncomingSOS] = useState<SOSAlertData | null>(null);
   const [myActiveSOS, setMyActiveSOS] = useState(false);
   const [isSirenPlaying, setIsSirenPlaying] = useState(false);
@@ -242,9 +247,46 @@ export const MapScreen: React.FC<MapScreenProps> = ({
       }
     });
 
+    // Hydrate crash detection setting and subscribe to live crash events
+    safetyService.isCrashDetectionEnabled().then((enabled) => {
+      safetyDetectionEngine.setCrashDetectionEnabled(enabled);
+    }).catch(() => {});
+
+    const checkPendingCrash = async () => {
+      try {
+        const raw = await AsyncStorage.getItem(SafetyConfig.STORAGE_KEY_PENDING_CRASH);
+        if (raw) {
+          await AsyncStorage.removeItem(SafetyConfig.STORAGE_KEY_PENDING_CRASH);
+          const parsed: SafetyEvent = JSON.parse(raw);
+          if (parsed && parsed.type === 'CRASH_DETECTED' && Date.now() - parsed.timestamp < 60000) {
+            setPendingCrashEvent(parsed);
+            setShowCrashCountdown(true);
+          }
+        }
+      } catch (_) {}
+    };
+
+    checkPendingCrash();
+
+    const unsubSafetyEvents = safetyDetectionEngine.subscribeEvents((event) => {
+      if (event.type === 'CRASH_DETECTED') {
+        AsyncStorage.removeItem(SafetyConfig.STORAGE_KEY_PENDING_CRASH).catch(() => {});
+        setPendingCrashEvent(event);
+        setShowCrashCountdown(true);
+      }
+    });
+
+    const appStateCrashSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        checkPendingCrash();
+      }
+    });
+
     return () => {
       unsubSiren();
       unsubNotifs();
+      unsubSafetyEvents();
+      appStateCrashSub.remove();
     };
   }, []);
 
@@ -3186,6 +3228,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
 
   const hasAnyModalOpen = Boolean(
     incomingSOS ||
+    showCrashCountdown ||
     showTriggerSOS ||
     showDirectChat ||
     showChatModal ||
@@ -3224,6 +3267,12 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     if (incomingSOS) {
       sirenService.stopSiren();
       setIncomingSOS(null);
+      return true;
+    }
+    if (showCrashCountdown) {
+      sirenService.stopSiren();
+      setShowCrashCountdown(false);
+      setPendingCrashEvent(null);
       return true;
     }
     if (showTriggerSOS) {
@@ -3624,7 +3673,8 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                   top:
                     (Platform.OS === 'android'
                       ? Math.max(insets.top, StatusBar.currentHeight || 36)
-                      : Math.max(insets.top, 44)) + 64,
+                      : Math.max(insets.top, 44)) +
+                    (!effectiveSelectedMember ? 64 : 10),
                 },
               ]}
               pointerEvents="box-none"
@@ -3674,60 +3724,89 @@ export const MapScreen: React.FC<MapScreenProps> = ({
             <View
               style={[
                 styles.noCircleCard,
-                { backgroundColor: colors.card, borderColor: colors.cardBorder },
-                isGlass && (isDark ? styles.darkGlassShadow : styles.lightGlassShadow),
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.cardBorder,
+                  shadowColor: isDark ? '#000000' : '#0B1220',
+                },
                 webGlassCard,
               ]}
             >
-              {/* Tap to locate my location on map pill */}
-              <TouchableOpacity
-                activeOpacity={0.85}
-                onPress={handleGoToMyLocation}
-                style={[
-                  styles.locateMyPositionPill,
-                  {
-                    backgroundColor: isDark ? 'rgba(30, 41, 59, 0.8)' : '#F0F9FF',
-                    borderColor: isDark ? 'rgba(56, 189, 248, 0.3)' : '#BAE6FD',
-                  },
-                ]}
-              >
-                <View style={styles.locatePulseRing}>
-                  <View style={styles.locatePulseCenter} />
+              {/* Top Row: Icon Badge + Title + Live GPS Chip */}
+              <View style={styles.noCircleHeaderRow}>
+                <View style={[styles.noCircleIconBadge, { backgroundColor: colors.primaryLight }]}>
+                  <Ionicons name="people" size={20} color={colors.primary} />
                 </View>
-                <MaterialIcons name="my-location" size={17} color={colors.primary} />
-                <Text style={[styles.locateMyPositionText, { color: colors.primary }]}>
-                  {myPosition ? 'Locate My Position on Map' : 'Tap to Acquire GPS & Locate'}
-                </Text>
-                <Ionicons name="chevron-forward" size={15} color={colors.primary} />
-              </TouchableOpacity>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.noCircleTitle, { color: colors.textMain }]} numberOfLines={1}>
+                    Start Your Safety Circle
+                  </Text>
+                  <Text style={[styles.noCircleTagline, { color: colors.textMuted }]} numberOfLines={1}>
+                    Private family &amp; team protection
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  onPress={handleGoToMyLocation}
+                  style={[
+                    styles.noCircleGpsChip,
+                    {
+                      backgroundColor: myPosition ? colors.successSoft : colors.primaryLight,
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.noCircleGpsDot,
+                      { backgroundColor: myPosition ? colors.success : colors.primary },
+                    ]}
+                  />
+                  <Text
+                    style={[
+                      styles.noCircleGpsText,
+                      { color: myPosition ? colors.success : colors.primary },
+                    ]}
+                  >
+                    {myPosition ? 'GPS Live' : 'Locate'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
 
-              <Text style={[styles.noCircleTitle, { color: colors.textMain }]}>No Family Group Yet</Text>
               <Text style={[styles.noCircleSubtitle, { color: colors.textSecondary }]}>
-                You are currently viewing your own live position on the map. Create or join a family group to start sharing real-time locations.
+                Create a circle for your family or join an existing one with an invite code to share live locations, place alerts, and SOS.
               </Text>
+
               <View style={styles.noCircleActionRow}>
                 <TouchableOpacity
                   activeOpacity={0.85}
-                  onPress={() => setShowCreateModal(true)}
+                  onPress={() => {
+                    hapticService.light();
+                    setShowCreateModal(true);
+                  }}
                   style={[styles.noCircleBtnPrimary, { backgroundColor: colors.primary }]}
                 >
-                  <Feather name="plus" size={16} color="#FFFFFF" />
-                  <Text style={styles.noCircleBtnPrimaryText}>Create Family</Text>
+                  <Feather name="plus" size={17} color="#FFFFFF" />
+                  <Text style={styles.noCircleBtnPrimaryText}>Create Circle</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
                   activeOpacity={0.85}
-                  onPress={() => setShowJoinModal(true)}
+                  onPress={() => {
+                    hapticService.light();
+                    setShowJoinModal(true);
+                  }}
                   style={[
                     styles.noCircleBtnSecondary,
                     {
-                      backgroundColor: isDark ? 'rgba(79, 70, 229, 0.25)' : Colors.primaryLight,
-                      borderColor: isDark ? 'rgba(99, 102, 241, 0.5)' : '#BFDBFE',
+                      backgroundColor: colors.surfaceSubtle,
+                      borderColor: colors.cardBorder,
                     },
                   ]}
                 >
-                  <Ionicons name="key-outline" size={16} color={colors.primary} />
-                  <Text style={[styles.noCircleBtnSecondaryText, { color: colors.primary }]}>Join with Code</Text>
+                  <Ionicons name="key-outline" size={16} color={colors.textMain} />
+                  <Text style={[styles.noCircleBtnSecondaryText, { color: colors.textMain }]}>
+                    Join with Code
+                  </Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -4185,6 +4264,24 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         longitude={myPosition?.longitude ?? membersMap[currentUserId]?.longitude ?? null}
       />
 
+      <CrashCountdownModal
+        visible={showCrashCountdown}
+        crashEvent={pendingCrashEvent}
+        onCancel={() => {
+          setShowCrashCountdown(false);
+          setPendingCrashEvent(null);
+          showToast('Crash alert cancelled — glad you are okay.');
+        }}
+        onConfirmSOS={(crashEvt) => {
+          setShowCrashCountdown(false);
+          setPendingCrashEvent(null);
+          if (crashEvt) {
+            safetyService.syncSafetyEvent(crashEvt, backendWsUrl).catch(() => {});
+          }
+          handleConfirmSOS();
+        }}
+      />
+
       <IncomingSOSAlertModal
         alert={incomingSOS}
         victimMember={incomingSOS ? (membersMap[incomingSOS.userId] || membersList.find((m) => m.id === incomingSOS.userId) || null) : null}
@@ -4345,6 +4442,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
           !showCreateBubble &&
           !showProfilePhotoModal &&
           !showTriggerSOS &&
+          !showCrashCountdown &&
           !myActiveSOS &&
           !incomingSOS
         }
@@ -4433,32 +4531,36 @@ const styles = StyleSheet.create({
   googleMapsCtrlBtn: {
     width: 44,
     height: 44,
-    borderRadius: 12,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
-    elevation: 6,
-    borderWidth: 1.5,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.16,
-    shadowRadius: 6,
+    elevation: 4,
+    borderWidth: 1,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
   },
   soloMapControlsGroup: {
     position: 'absolute',
     right: 16,
-    bottom: 240,
+    bottom: 256,
     flexDirection: 'column',
-    gap: 12,
+    gap: 10,
     zIndex: 96,
   },
   circularSoloMapCtrlBtn: {
     width: 44,
     height: 44,
-    borderRadius: 12,
+    borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
-    elevation: 8,
-    borderWidth: 1.5,
+    elevation: 6,
+    shadowColor: '#0B1220',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 10,
+    borderWidth: 1,
   },
   lightGlassShadow: {
     shadowColor: '#0F172A',
@@ -4513,33 +4615,62 @@ const styles = StyleSheet.create({
   },
   noCircleCard: {
     position: 'absolute',
-    bottom: 24,
-    left: 20,
-    right: 20,
-    backgroundColor: '#FFFFFF',
+    bottom: 18,
+    left: 16,
+    right: 16,
     borderRadius: 24,
-    padding: 22,
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.15,
-    shadowRadius: 16,
+    padding: 18,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.12,
+    shadowRadius: 20,
     elevation: 8,
     zIndex: 95,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+  },
+  noCircleHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    width: '100%',
+    marginBottom: 10,
+  },
+  noCircleIconBadge: {
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   noCircleTitle: {
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '800',
-    color: Colors.textMain,
-    marginBottom: 6,
+    letterSpacing: -0.3,
+  },
+  noCircleTagline: {
+    fontSize: 12,
+    fontWeight: '500',
+    marginTop: 1,
+  },
+  noCircleGpsChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  noCircleGpsDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  noCircleGpsText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   noCircleSubtitle: {
     fontSize: 13,
-    color: Colors.textMuted,
-    textAlign: 'center',
-    lineHeight: 18,
+    lineHeight: 19,
     marginBottom: 16,
   },
   noCircleActionRow: {
@@ -4549,13 +4680,12 @@ const styles = StyleSheet.create({
   },
   noCircleBtnPrimary: {
     flex: 1,
+    height: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    backgroundColor: Colors.primary,
-    paddingVertical: 12,
-    borderRadius: 14,
+    gap: 7,
+    borderRadius: 15,
   },
   noCircleBtnPrimaryText: {
     fontSize: 14,
@@ -4564,20 +4694,17 @@ const styles = StyleSheet.create({
   },
   noCircleBtnSecondary: {
     flex: 1,
+    height: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    backgroundColor: Colors.primaryLight,
-    paddingVertical: 12,
-    borderRadius: 14,
+    gap: 7,
+    borderRadius: 15,
     borderWidth: 1,
-    borderColor: '#BFDBFE',
   },
   noCircleBtnSecondaryText: {
     fontSize: 14,
     fontWeight: '700',
-    color: Colors.primary,
   },
   activeTimelineRouteBanner: {
     position: 'absolute',

@@ -23,6 +23,7 @@ import { TypingIndicator } from '../chat/TypingIndicator';
 import { SituationalPresetsBar } from '../chat/SituationalPresetsBar';
 import { ChatBubbleSkeleton } from '../common/Skeleton';
 import { formatEventDateTime } from '../../utils/dateUtils';
+import { hapticService } from '../../services/HapticService';
 
 interface GroupChatModalProps {
   visible: boolean;
@@ -55,6 +56,7 @@ export const GroupChatModal: React.FC<GroupChatModalProps> = ({
   const insets = useSafeAreaInsets();
   const topInset = (Platform.OS === 'android' ? Math.max(insets.top, StatusBar.currentHeight || 36) : Math.max(insets.top, 44)) + 4;
   const [inputText, setInputText] = useState('');
+  const [showPresets, setShowPresets] = useState(true);
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
   const flatListRef = useRef<FlatList>(null);
   const isSendingRef = useRef(false);
@@ -132,6 +134,7 @@ export const GroupChatModal: React.FC<GroupChatModalProps> = ({
   const handleSend = () => {
     const text = inputText.trim();
     if (!text || isSendingRef.current) return;
+    hapticService.light();
     isSendingRef.current = true;
     notifyTyping(false);
     if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
@@ -144,6 +147,7 @@ export const GroupChatModal: React.FC<GroupChatModalProps> = ({
 
   const handleSendPreset = (preset: QuickPreset) => {
     if (isSendingRef.current) return;
+    hapticService.light();
     isSendingRef.current = true;
     notifyTyping(false);
     if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
@@ -151,6 +155,16 @@ export const GroupChatModal: React.FC<GroupChatModalProps> = ({
     setTimeout(() => {
       isSendingRef.current = false;
     }, 350);
+  };
+
+  const handleSendLocationPing = () => {
+    if (isSendingRef.current) return;
+    hapticService.medium();
+    isSendingRef.current = true;
+    onSendMessage('📍 Shared a live location check-in', 'location');
+    setTimeout(() => {
+      isSendingRef.current = false;
+    }, 500);
   };
 
   const formatMessageTime = (isoString: string) => {
@@ -195,9 +209,42 @@ export const GroupChatModal: React.FC<GroupChatModalProps> = ({
               styles.bubble,
               isSelf
                 ? [styles.selfBubble, { backgroundColor: colors.primary }]
-                : [styles.otherBubble, { backgroundColor: isDark ? 'rgba(30, 41, 59, 0.9)' : '#F1F5F9' }],
+                : [
+                    styles.otherBubble,
+                    {
+                      backgroundColor: colors.card,
+                      borderColor: colors.cardBorder,
+                      borderWidth: 1,
+                    },
+                  ],
             ]}
           >
+            {(item.messageType === 'preset' || item.messageType === 'location') && (
+              <View
+                style={[
+                  styles.msgTypeChip,
+                  {
+                    backgroundColor: isSelf
+                      ? 'rgba(255, 255, 255, 0.18)'
+                      : colors.primaryLight,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={item.messageType === 'location' ? 'location' : 'flash'}
+                  size={10}
+                  color={isSelf ? '#FFFFFF' : colors.primary}
+                />
+                <Text
+                  style={[
+                    styles.msgTypeChipText,
+                    { color: isSelf ? '#FFFFFF' : colors.primary },
+                  ]}
+                >
+                  {item.messageType === 'location' ? 'LIVE CHECK-IN' : 'QUICK UPDATE'}
+                </Text>
+              </View>
+            )}
             <Text
               style={[
                 styles.messageText,
@@ -208,9 +255,19 @@ export const GroupChatModal: React.FC<GroupChatModalProps> = ({
             </Text>
           </View>
 
-          <Text style={[styles.timeText, isSelf ? styles.selfTimeText : styles.otherTimeText]}>
-            {formatMessageTime(item.createdAt)}
-          </Text>
+          <View style={[styles.metaTimeRow, isSelf && { justifyContent: 'flex-end' }]}>
+            <Text style={[styles.timeText, { color: colors.textMuted }]}>
+              {formatMessageTime(item.createdAt)}
+            </Text>
+            {isSelf && (
+              <Ionicons
+                name="checkmark-done"
+                size={13}
+                color={colors.primary}
+                style={{ marginLeft: 4 }}
+              />
+            )}
+          </View>
         </View>
       </View>
     );
@@ -231,29 +288,51 @@ export const GroupChatModal: React.FC<GroupChatModalProps> = ({
           keyboardVerticalOffset={0}
         >
           {/* Header */}
-          <View style={[styles.header, { backgroundColor: colors.card, borderBottomColor: colors.divider }]}>
+          <View style={[styles.header, { backgroundColor: colors.card, borderBottomColor: colors.cardBorder }]}>
             <TouchableOpacity onPress={onClose} style={styles.backBtn} activeOpacity={0.7}>
-              <Ionicons name="arrow-back" size={24} color={colors.textMain} />
+              <Ionicons name="arrow-back" size={22} color={colors.textMain} />
             </TouchableOpacity>
+
+            <View style={[styles.headerCircleBadge, { backgroundColor: colors.primaryLight }]}>
+              <Ionicons name="people" size={18} color={colors.primary} />
+            </View>
 
             <View style={styles.headerTitleContainer}>
               <Text style={[styles.headerTitle, { color: colors.textMain }]} numberOfLines={1}>
                 {circle?.name || 'Family Chat'}
               </Text>
-              <Text style={[styles.headerSubtitle, { color: colors.textSecondary }]}>
-                {circle?.memberCount ? `${circle.memberCount} Members` : 'CareRing Family'}
+              <Text style={[styles.headerSubtitle, { color: colors.textMuted }]}>
+                {circle?.memberCount ? `${circle.memberCount} Members • Encrypted` : 'CareRing Circle'}
               </Text>
             </View>
 
-            <View style={styles.headerRightPlaceholder} />
+            <TouchableOpacity
+              activeOpacity={0.75}
+              onPress={() => {
+                hapticService.light();
+                setShowPresets((prev) => !prev);
+              }}
+              style={[
+                styles.presetsToggleBtn,
+                {
+                  backgroundColor: showPresets ? colors.primaryLight : colors.surfaceSubtle,
+                  borderColor: showPresets ? colors.primaryBorder : colors.cardBorder,
+                },
+              ]}
+              accessibilityLabel="Toggle smart presets"
+            >
+              <Ionicons name="flash" size={15} color={showPresets ? colors.primary : colors.textMuted} />
+            </TouchableOpacity>
           </View>
 
           {/* Smart Situational Quick Presets Bar */}
-          <SituationalPresetsBar
-            onSelectPreset={handleSendPreset}
-            speed={speed}
-            movementState={movementState}
-          />
+          {showPresets && (
+            <SituationalPresetsBar
+              onSelectPreset={handleSendPreset}
+              speed={speed}
+              movementState={movementState}
+            />
+          )}
 
           {/* Messages Feed */}
           {loadingMessages ? (
@@ -293,7 +372,7 @@ export const GroupChatModal: React.FC<GroupChatModalProps> = ({
               styles.inputContainer,
               {
                 backgroundColor: colors.card,
-                borderTopColor: colors.divider,
+                borderTopColor: colors.cardBorder,
                 paddingBottom: isKeyboardVisible
                   ? 12
                   : Math.max(insets.bottom, 12),
@@ -303,12 +382,24 @@ export const GroupChatModal: React.FC<GroupChatModalProps> = ({
               },
             ]}
           >
+            <TouchableOpacity
+              activeOpacity={0.75}
+              onPress={handleSendLocationPing}
+              style={[
+                styles.locationPingBtn,
+                { backgroundColor: colors.primaryLight, borderColor: colors.primaryBorder },
+              ]}
+              accessibilityLabel="Share live location check-in"
+            >
+              <Ionicons name="location-sharp" size={18} color={colors.primary} />
+            </TouchableOpacity>
+
             <TextInput
               style={[
                 styles.textInput,
                 {
-                  backgroundColor: isDark ? 'rgba(15, 23, 42, 0.8)' : '#F8FAFC',
-                  borderColor: colors.cardBorder,
+                  backgroundColor: colors.inputBg,
+                  borderColor: colors.inputBorder,
                   color: colors.textMain,
                 },
               ]}
@@ -325,13 +416,17 @@ export const GroupChatModal: React.FC<GroupChatModalProps> = ({
                 styles.sendBtn,
                 inputText.trim().length > 0
                   ? [styles.sendBtnActive, { backgroundColor: colors.primary }]
-                  : styles.sendBtnDisabled,
+                  : { backgroundColor: colors.surfaceSubtle },
               ]}
               activeOpacity={0.8}
               onPress={handleSend}
               disabled={inputText.trim().length === 0}
             >
-              <Feather name="send" size={18} color="#FFFFFF" />
+              <Feather
+                name="send"
+                size={18}
+                color={inputText.trim().length > 0 ? '#FFFFFF' : colors.textMuted}
+              />
             </TouchableOpacity>
           </View>
         </KeyboardAvoidingView>
@@ -541,6 +636,51 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.primary,
   },
   sendBtnDisabled: {
-    backgroundColor: '#CBD5E1',
+    backgroundColor: '#E2E8F0',
+  },
+  headerCircleBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  presetsToggleBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  msgTypeChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 999,
+    marginBottom: 5,
+  },
+  msgTypeChipText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+  },
+  metaTimeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 3,
+    paddingHorizontal: 4,
+  },
+  locationPingBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

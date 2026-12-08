@@ -9,12 +9,14 @@ import { DetectorResult, SafetySignalSource } from './types';
 
 export class OverspeedDetector {
   private continuousOverStart = 0;
+  private lastSampleTime = 0;
   private sampleCount = 0;
   private peakSpeed = 0;
   private sumSpeed = 0;
 
   public reset(): void {
     this.continuousOverStart = 0;
+    this.lastSampleTime = 0;
     this.sampleCount = 0;
     this.peakSpeed = 0;
     this.sumSpeed = 0;
@@ -68,6 +70,12 @@ export class OverspeedDetector {
 
     // Check if current speed exceeds limit + tolerance
     if (currentSpeed > effectiveThreshold) {
+      // If GPS gap > 12s, reset continuous window so stale gaps don't falsely merge
+      if (this.lastSampleTime > 0 && currentTime - this.lastSampleTime > 12000) {
+        this.reset();
+      }
+      this.lastSampleTime = currentTime;
+
       if (this.continuousOverStart === 0) {
         this.continuousOverStart = currentTime;
         this.sampleCount = 1;
@@ -81,10 +89,10 @@ export class OverspeedDetector {
 
       const durationMs = currentTime - this.continuousOverStart;
       const durationSec = Math.max(1, Math.round(durationMs / 1000));
+      const averageSpeed = Math.round(this.sumSpeed / this.sampleCount);
       const excessSpeed = Math.round(this.peakSpeed - speedLimit);
 
       // Section 11 & Test 8: Must be sustained for configured duration (e.g. >= 5000ms and >= 2 samples)
-      // Single GPS speed spike (50 -> 150 -> 48) has durationMs == 0 or 400ms -> NOT CONFIRMED!
       if (
         durationMs >= SafetyConfig.OVERSPEED_CONFIRMATION_MS &&
         this.sampleCount >= 2
@@ -106,16 +114,19 @@ export class OverspeedDetector {
           magnitude: excessSpeed,
           duration: durationSec,
           evidence: [
-            `Speed sustained at ${Math.round(currentSpeed)} km/h exceeding ${speedLimit} km/h limit (+${SafetyConfig.OVERSPEED_TOLERANCE_KMH} km/h tolerance)`,
-            `Excess speed: +${excessSpeed} km/h over limit for ${durationSec}s continuous across ${this.sampleCount} points`,
+            `Sustained ${averageSpeed} km/h avg (peak ${Math.round(this.peakSpeed)} km/h) vs ${speedLimit} km/h limit (+${SafetyConfig.OVERSPEED_TOLERANCE_KMH} km/h buffer)`,
+            `Excess speed: +${excessSpeed} km/h over limit for ${durationSec}s continuous across ${this.sampleCount} GPS fixes`,
             contextualSpeedLimit ? 'Road speed limit corroborated from context' : 'Default regional speed limit benchmark applied',
           ],
           sourceSignals,
           extra: {
             currentSpeed: Math.round(currentSpeed),
+            averageSpeed,
+            peakSpeed: Math.round(this.peakSpeed),
             speedLimit: Math.round(speedLimit),
             excessSpeed,
             duration: durationSec,
+            sampleCount: this.sampleCount,
           },
         };
       }

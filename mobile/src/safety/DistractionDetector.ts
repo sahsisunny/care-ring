@@ -60,10 +60,39 @@ export class DistractionDetector {
       };
     }
 
-    const currentSpeed = Math.max(0, gps.speed);
-    const currentTime = gps.timestamp || Date.now();
+    if (typeof gps.speed !== 'number' || !Number.isFinite(gps.speed)) {
+      return {
+        detected: false,
+        status: 'NONE',
+        type: 'POSSIBLE_DISTRACTED_DRIVING',
+        confidence: 0,
+        severity: 'LOW',
+        magnitude: 0,
+        duration: 0,
+        evidence: ['Invalid or NaN GPS speed'],
+        sourceSignals: ['GPS'],
+      };
+    }
 
-    // 2. Minimum Vehicle Speed Requirement
+    const currentSpeed = Math.max(0, gps.speed);
+    const currentTime = Number.isFinite(gps.timestamp) && gps.timestamp > 0 ? gps.timestamp : Date.now();
+
+    // 2. Reject poor GPS accuracy (> 45m)
+    if (gps.accuracy !== undefined && gps.accuracy > 45) {
+      return {
+        detected: false,
+        status: 'NONE',
+        type: 'POSSIBLE_DISTRACTED_DRIVING',
+        confidence: 0,
+        severity: 'LOW',
+        magnitude: 0,
+        duration: 0,
+        evidence: ['GPS accuracy too poor (>45m) to evaluate distraction reliably'],
+        sourceSignals: ['GPS'],
+      };
+    }
+
+    // 3. Minimum Vehicle Speed Requirement
     if (currentSpeed < SafetyConfig.DISTRACTION_MIN_SPEED_KMH) {
       return {
         detected: false,
@@ -110,7 +139,7 @@ export class DistractionDetector {
     }
 
     // Section 9 Confidence Model:
-    // Requires high driving confidence (>= 0.80) + multiple interactions while travelling
+    // Requires high driving confidence (>= 0.80) + sustained interactions.
     const hasSufficientDrivingConfidence = activityConfidence >= SafetyConfig.DISTRACTION_MIN_DRIVING_CONFIDENCE;
     const hasRepeatedInteraction = recentTouchCount >= SafetyConfig.DISTRACTION_MIN_TOUCH_EVENTS;
 
@@ -146,6 +175,7 @@ export class DistractionDetector {
             touchCount: recentTouchCount,
             duration: durationSec,
             speed: Math.round(currentSpeed),
+            isHandlingPhone,
           },
         };
       }

@@ -1,5 +1,6 @@
 import { getMovementActivity, MovementActivityInfo, MovementActivityType } from './MovementActivity';
 import { isToday, isYesterday, isThisYear, formatLocalTime, safeParseDate } from '../utils/dateUtils';
+import { formatSpeed } from '../utils/geoMath';
 
 export interface MemberData {
   id: string;
@@ -214,5 +215,90 @@ export function formatSinceTime(member: MemberData): string {
     return `Since ${dateStr}, ${timeStr} (${durStr})`;
   }
 }
+
+export interface UnifiedMemberStatus {
+  isMoving: boolean;
+  isGhostMode: boolean;
+  isOnline: boolean;
+  activity: MovementActivityInfo | null;
+  /** Canonical label shown identically across all screens: e.g. "Driving • 35 km/h", "Walking • 5 km/h", "Ghost Mode", "Stationary", "Offline" */
+  label: string;
+  /** Compact label for tight pills/radar: e.g. "35 km/h", "5 km/h", "Ghost", "Stationary", "Offline" */
+  shortLabel: string;
+  /** Consistent duration/activity context: e.g. "Driving • 35 km/h" or "Since 9:14 PM (9m)" or "Last seen 4m ago" */
+  sinceText: string;
+  tone: 'moving' | 'ghost' | 'stationary' | 'offline';
+}
+
+export function getUnifiedMemberStatus(
+  member: Partial<MemberData>,
+  options?: { isSelf?: boolean; unit?: 'metric' | 'imperial' }
+): UnifiedMemberStatus {
+  const isSelf = Boolean(options?.isSelf);
+  const unit = options?.unit || 'metric';
+  const rawSpeed = typeof member.speed === 'number' && !isNaN(member.speed) ? Math.max(0, member.speed) : 0;
+  const isGhostMode = Boolean(isSelf && member.inBubble);
+  const isOnline = member.isOnline !== false;
+  const isMoving = isMemberMoving({
+    speed: rawSpeed,
+    isStationary: member.isStationary,
+    activityType: member.activityType,
+  });
+
+  if (isGhostMode) {
+    return {
+      isMoving: false,
+      isGhostMode: true,
+      isOnline,
+      activity: null,
+      label: 'Ghost Mode',
+      shortLabel: 'Ghost',
+      sinceText: 'Ghost Mode',
+      tone: 'ghost',
+    };
+  }
+
+  if (isMoving) {
+    const activity = getMovementActivity(rawSpeed, false, member.activityType);
+    const spdStr = formatSpeed(rawSpeed, unit);
+    const label = rawSpeed >= 1.8 ? `${activity.label} • ${spdStr}` : activity.label;
+    return {
+      isMoving: true,
+      isGhostMode: false,
+      isOnline: true,
+      activity,
+      label,
+      shortLabel: rawSpeed >= 1.8 ? spdStr : activity.label,
+      sinceText: label,
+      tone: 'moving',
+    };
+  }
+
+  const sinceText = formatSinceTime(member as MemberData);
+  if (!isOnline) {
+    return {
+      isMoving: false,
+      isGhostMode: false,
+      isOnline: false,
+      activity: null,
+      label: 'Offline',
+      shortLabel: 'Offline',
+      sinceText,
+      tone: 'offline',
+    };
+  }
+
+  return {
+    isMoving: false,
+    isGhostMode: false,
+    isOnline: true,
+    activity: null,
+    label: 'Stationary',
+    shortLabel: 'Stationary',
+    sinceText,
+    tone: 'stationary',
+  };
+}
+
 
 

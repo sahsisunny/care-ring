@@ -32,20 +32,16 @@ function UnifiedTabBar() {
       style={[
         styles.tabBarContainer,
         {
-          backgroundColor: isDark ? '#0F172A' : '#FFFFFF',
-          borderTopColor: isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.08)',
-          height: 60 + insets.bottom,
-          paddingBottom: Math.max(insets.bottom, 8),
+          backgroundColor: colors.card,
+          borderTopColor: colors.cardBorder,
+          height: 64 + insets.bottom,
+          paddingBottom: Math.max(insets.bottom, 10),
         },
       ]}
     >
       {tabs.map((tab) => {
         const isActive = activeNavTab === tab.id;
-        const color = isActive
-          ? colors.primary
-          : isDark
-          ? 'rgba(255, 255, 255, 0.45)'
-          : colors.textMuted;
+        const color = isActive ? colors.primary : colors.textMuted;
 
         return (
           <TouchableOpacity
@@ -55,15 +51,27 @@ function UnifiedTabBar() {
               triggerTabPress(tab.id);
             }}
             style={styles.tabButton}
-            activeOpacity={0.7}
+            activeOpacity={0.75}
+            accessibilityRole="tab"
+            accessibilityLabel={tab.label}
+            accessibilityState={{ selected: isActive }}
           >
-            <Ionicons name={tab.icon} size={24} color={color} />
+            <View
+              style={[
+                styles.tabActivePill,
+                isActive && {
+                  backgroundColor: colors.primaryLight,
+                },
+              ]}
+            >
+              <Ionicons name={tab.icon} size={21} color={color} />
+            </View>
             <Text
               style={[
                 styles.tabLabel,
                 {
                   color,
-                  fontWeight: isActive ? '700' : '500',
+                  fontWeight: isActive ? '700' : '600',
                 },
               ]}
             >
@@ -117,15 +125,27 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     borderTopWidth: 1,
     paddingTop: 6,
-    elevation: 8,
+    elevation: 10,
+    shadowColor: '#0B1220',
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.06,
+    shadowRadius: 12,
   },
   tabButton: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 3,
+  },
+  tabActivePill: {
+    paddingHorizontal: 16,
+    paddingVertical: 4,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tabLabel: {
     fontSize: 11,
-    marginTop: 2,
+    letterSpacing: -0.1,
   },
 });

@@ -1,12 +1,13 @@
 import React, { useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, Animated, Easing } from 'react-native';
-import { Colors } from '../../theme/colors';
+import { useTheme } from '../../theme/ThemeContext';
 
 interface TypingIndicatorProps {
   label: string; // e.g. "Sunny is typing..." or "Sunny and Neha are typing..."
 }
 
 export const TypingIndicator: React.FC<TypingIndicatorProps> = ({ label }) => {
+  const { colors } = useTheme();
   const dot1 = useRef(new Animated.Value(0)).current;
   const dot2 = useRef(new Animated.Value(0)).current;
   const dot3 = useRef(new Animated.Value(0)).current;
@@ -50,13 +51,13 @@ export const TypingIndicator: React.FC<TypingIndicatorProps> = ({ label }) => {
 
   return (
     <View style={styles.container}>
-      <View style={styles.bubble}>
+      <View style={[styles.bubble, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
         <View style={styles.dotsContainer}>
-          <Animated.View style={[styles.dot, { transform: [{ translateY: dot1 }] }]} />
-          <Animated.View style={[styles.dot, { transform: [{ translateY: dot2 }] }]} />
-          <Animated.View style={[styles.dot, { transform: [{ translateY: dot3 }] }]} />
+          <Animated.View style={[styles.dot, { backgroundColor: colors.primary, transform: [{ translateY: dot1 }] }]} />
+          <Animated.View style={[styles.dot, { backgroundColor: colors.primary, transform: [{ translateY: dot2 }] }]} />
+          <Animated.View style={[styles.dot, { backgroundColor: colors.primary, transform: [{ translateY: dot3 }] }]} />
         </View>
-        <Text style={styles.text} numberOfLines={1}>
+        <Text style={[styles.text, { color: colors.textMuted }]} numberOfLines={1}>
           {label}
         </Text>
       </View>
@@ -73,16 +74,11 @@ const styles = StyleSheet.create({
   bubble: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F1F5F9',
     borderRadius: 16,
+    borderWidth: 1,
     paddingHorizontal: 12,
     paddingVertical: 6,
     gap: 8,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 2,
-    elevation: 1,
   },
   dotsContainer: {
     flexDirection: 'row',
@@ -95,7 +91,6 @@ const styles = StyleSheet.create({
     width: 4.5,
     height: 4.5,
     borderRadius: 2.25,
-    backgroundColor: Colors.primary,
   },
   text: {
     fontSize: 12,

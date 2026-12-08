@@ -205,6 +205,18 @@ export const SafetyDebugModal: React.FC<SafetyDebugModalProps> = ({
               </View>
 
               <View style={styles.row}>
+                <Text style={[styles.label, { color: colors.textSecondary }]}>Crash Impact</Text>
+                {renderBadge(debug.crashDetected || 'No')}
+              </View>
+
+              <View style={styles.row}>
+                <Text style={[styles.label, { color: colors.textSecondary }]}>Peak Impact Force</Text>
+                <Text style={[styles.value, { color: (debug.peakImpactG || 0) >= 3.5 ? '#EF4444' : colors.textMain }]}>
+                  {(debug.peakImpactG || 0).toFixed(2)} G
+                </Text>
+              </View>
+
+              <View style={styles.row}>
                 <Text style={[styles.label, { color: colors.textSecondary }]}>Current Safety State</Text>
                 <View style={[styles.statePill, { backgroundColor: isDark ? 'rgba(99, 102, 241, 0.2)' : '#EEF2FF' }]}>
                   <Text style={[styles.statePillText, { color: colors.primary }]}>

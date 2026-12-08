@@ -18,7 +18,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons, Feather } from '@expo/vector-icons';
 import { DirectChatMessage, QuickPreset } from '../../models/Chat';
-import { MemberData, getMemberInitials, formatLastSeenTime } from '../../models/Member';
+import { MemberData, getMemberInitials, formatLastSeenTime, getUnifiedMemberStatus } from '../../models/Member';
 import { Colors } from '../../theme/colors';
 import { useTheme } from '../../theme/ThemeContext';
 import { TypingIndicator } from '../chat/TypingIndicator';
@@ -27,6 +27,7 @@ import { formatEventDateTime } from '../../utils/dateUtils';
 import { ChatBubbleSkeleton } from '../common/Skeleton';
 import { getMovementActivity } from '../../models/MovementActivity';
 import { AnimatedActivityEmoji } from '../common/AnimatedActivityEmoji';
+import { hapticService } from '../../services/HapticService';
 
 interface DirectChatModalProps {
   visible: boolean;
@@ -266,24 +267,21 @@ export const DirectChatModal: React.FC<DirectChatModalProps> = ({
                     ]}
                   />
                   {(() => {
-                    const isMoving = peer.isMoving || ((peer.speed || 0) >= 1.8 && !peer.isStationary);
-                    const activity = (isMoving || (peer.activityType && peer.activityType !== 'stationary'))
-                      ? getMovementActivity(peer.speed, peer.isStationary, peer.activityType)
-                      : null;
-                    if (peer.isOnline) {
-                      if (activity) {
+                    const unified = getUnifiedMemberStatus(peer);
+                    if (unified.isOnline) {
+                      if (unified.isMoving && unified.activity) {
                         return (
                           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
-                            <AnimatedActivityEmoji activity={activity} size={11} />
-                            <Text style={[styles.headerSubtitle, { color: activity.color, fontWeight: '700' }]}>
-                              {activity.label} ({Math.round(peer.speed)} km/h)
+                            <AnimatedActivityEmoji activity={unified.activity} size={11} />
+                            <Text style={[styles.headerSubtitle, { color: unified.activity.color, fontWeight: '700' }]}>
+                              {unified.label}
                             </Text>
                           </View>
                         );
                       }
                       return (
                         <Text style={[styles.headerSubtitle, { color: colors.textSecondary }]}>
-                          Online
+                          {unified.label}
                         </Text>
                       );
                     }
@@ -401,13 +399,20 @@ export const DirectChatModal: React.FC<DirectChatModalProps> = ({
                 styles.sendBtn,
                 inputText.trim().length > 0
                   ? [styles.sendBtnActive, { backgroundColor: colors.primary }]
-                  : styles.sendBtnDisabled,
+                  : { backgroundColor: colors.surfaceSubtle },
               ]}
               activeOpacity={0.8}
-              onPress={handleSend}
+              onPress={() => {
+                hapticService.light();
+                handleSend();
+              }}
               disabled={inputText.trim().length === 0}
             >
-              <Feather name="send" size={18} color="#FFFFFF" />
+              <Feather
+                name="send"
+                size={18}
+                color={inputText.trim().length > 0 ? '#FFFFFF' : colors.textMuted}
+              />
             </TouchableOpacity>
           </View>
         </KeyboardAvoidingView>

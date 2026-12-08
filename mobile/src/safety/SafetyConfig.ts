@@ -46,14 +46,27 @@ export class SafetyConfig {
   public static DISTRACTION_MOTION_ENERGY_THRESHOLD = 0.03; // Phone handling energy vs mounted in cradle
   public static DISTRACTION_MIN_DRIVING_CONFIDENCE = 0.80;
 
-  // 7. Event Deduplication & Cooldowns (Section 14)
+  // 7. Crash Detection (Multi-Sensor High-G Impact + Rapid Deceleration)
+  public static CRASH_IMPACT_THRESHOLD_G = 3.5; // Total G-force impact threshold
+  public static CRASH_SEVERE_IMPACT_G = 5.0; // Severe impact threshold
+  public static CRASH_DYNAMIC_THRESHOLD_G = 2.5; // Dynamic delta from 1G baseline
+  public static CRASH_MIN_PRE_IMPACT_SPEED_KMH = 20.0; // Must have been moving in a vehicle
+  public static CRASH_MAX_POST_IMPACT_SPEED_KMH = 8.0; // Vehicle came to near-standstill
+  public static CRASH_MIN_SPEED_DROP_KMH = 15.0; // Minimum speed drop across impact
+  public static CRASH_IMPACT_WINDOW_MS = 10000; // Window to correlate impact + standstill
+  public static CRASH_CONTINUOUS_DRIVING_CANCEL_MS = 4000; // Cancel if still driving >=15 km/h
+  public static CRASH_CONTINUOUS_DRIVING_CANCEL_SPEED_KMH = 15.0;
+  public static CRASH_COUNTDOWN_SECONDS = 20;
+
+  // 8. Event Deduplication & Cooldowns (Section 14)
   public static COOLDOWN_RAPID_ACCEL_MS = 15000; // 15s cooldown
   public static COOLDOWN_HARD_BRAKING_MS = 15000; // 15s cooldown
   public static COOLDOWN_HARSH_CORNERING_MS = 15000; // 15s cooldown
   public static COOLDOWN_OVERSPEEDING_MS = 30000; // 30s cooldown
   public static COOLDOWN_DISTRACTION_MS = 45000; // 45s cooldown
+  public static COOLDOWN_CRASH_MS = 120000; // 2m cooldown
 
-  // 8. Safety Scoring Model (Section 23)
+  // 9. Safety Scoring Model (Section 23)
   public static BASE_SCORE = 100;
   public static PENALTY_HARD_BRAKING = 5;
   public static PENALTY_RAPID_ACCEL = 3;
@@ -61,13 +74,16 @@ export class SafetyConfig {
   public static PENALTY_OVERSPEEDING_LOW = 3;
   public static PENALTY_OVERSPEEDING_HIGH = 8;
   public static PENALTY_DISTRACTION = 10;
+  public static PENALTY_CRASH = 25;
 
-  // 9. Debug & Logging (Section 26)
+  // 10. Debug & Logging (Section 26)
   public static DEBUG_LOGGING_ENABLED = false;
 
-  // 10. Privacy & Consent Storage Keys (Section 24)
+  // 11. Privacy & Consent Storage Keys (Section 24)
   public static STORAGE_KEY_SAFETY_ENABLED = '@carering_safety_detection_enabled';
+  public static STORAGE_KEY_CRASH_ENABLED = '@carering_crash_detection_enabled';
   public static STORAGE_KEY_NOTIFICATIONS_ENABLED = '@carering_safety_notif_enabled';
   public static STORAGE_KEY_SPEED_LIMIT_OVERRIDE = '@carering_user_speed_limit_override';
   public static STORAGE_KEY_EVENTS_CACHE = '@carering_safety_events_cache';
+  public static STORAGE_KEY_PENDING_CRASH = '@carering_pending_crash_event';
 }

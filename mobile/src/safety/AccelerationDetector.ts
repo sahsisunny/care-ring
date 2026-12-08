@@ -46,8 +46,8 @@ export class AccelerationDetector {
     const currentSpeed = Math.max(0, gps.speed);
     const currentTime = gps.timestamp || Date.now();
 
-    // 2. Reject noisy GPS with poor accuracy (> 45m)
-    if (gps.accuracy !== undefined && gps.accuracy > 45) {
+    // 2. Reject noisy GPS with poor accuracy (> 35m)
+    if (gps.accuracy !== undefined && gps.accuracy > 35) {
       return {
         detected: false,
         status: 'NONE',
@@ -56,9 +56,31 @@ export class AccelerationDetector {
         severity: 'LOW',
         magnitude: 0,
         duration: 0,
-        evidence: ['GPS accuracy too poor to evaluate acceleration reliably'],
+        evidence: ['GPS accuracy too poor (>35m) to evaluate acceleration reliably'],
         sourceSignals: ['GPS'],
       };
+    }
+
+    // Reset candidate if there is a stale gap (> 5s) or non-monotonic timestamp
+    if (this.history.length > 0) {
+      const last = this.history[this.history.length - 1];
+      const gapSec = (currentTime - last.timestamp) / 1000;
+      if (gapSec <= 0.15) {
+        return {
+          detected: false,
+          status: 'NONE',
+          type: 'RAPID_ACCELERATION',
+          confidence: 0,
+          severity: 'LOW',
+          magnitude: 0,
+          duration: 0,
+          evidence: ['Duplicate or out-of-order GPS timestamp ignored'],
+          sourceSignals: ['GPS'],
+        };
+      }
+      if (gapSec > 5.0) {
+        this.reset();
+      }
     }
 
     // Keep rolling history of last 6 points
@@ -81,9 +103,9 @@ export class AccelerationDetector {
       };
     }
 
-    // Calculate kinematic acceleration across recent points
+    // Calculate kinematic acceleration across recent points: a = Δv / Δt
     const prev = this.history[this.history.length - 2];
-    const dt = Math.max(0.2, (currentTime - prev.timestamp) / 1000);
+    const dt = (currentTime - prev.timestamp) / 1000;
     const dvMs = (currentSpeed - prev.speed) / 3.6;
     const accelMs2 = dvMs / dt;
 
@@ -91,12 +113,27 @@ export class AccelerationDetector {
     let motionAgrees = false;
     const sourceSignals: SafetySignalSource[] = ['GPS'];
     if (motion) {
-      // Dynamic acceleration forward component
       const dynamicMag = Math.abs(motion.magnitude - 1.0);
       if (dynamicMag > 0.25 || Math.abs(motion.y) > 0.3) {
         motionAgrees = true;
         sourceSignals.push('ACCELEROMETER');
       }
+    }
+
+    // Anti-spike guard: reject unphysical GPS speed jumps (> 12.0 m/s² ≈ 1.22g) without IMU corroboration
+    if (accelMs2 > 12.0 && !motionAgrees) {
+      this.reset();
+      return {
+        detected: false,
+        status: 'NONE',
+        type: 'RAPID_ACCELERATION',
+        confidence: 0,
+        severity: 'LOW',
+        magnitude: 0,
+        duration: 0,
+        evidence: [`Rejected unphysical GPS speed spike (${accelMs2.toFixed(1)} m/s² without accelerometer)`],
+        sourceSignals,
+      };
     }
 
     const threshold = SafetyConfig.RAPID_ACCEL_THRESHOLD_MS2;
@@ -111,16 +148,23 @@ export class AccelerationDetector {
       }
 
       this.consecutiveCount++;
-      const duration = Math.max(0.5, (currentTime - this.candidateStartTime) / 1000);
+      const durationMs = currentTime - this.candidateStartTime;
+      const duration = Math.max(0.5, durationMs / 1000);
+      const speedGain = currentSpeed - this.speedAtCandidateStart;
 
-      // Require multiple samples over time (Section 3 critical rule: DO NOT detect using single GPS reading)
-      if (this.consecutiveCount >= SafetyConfig.RAPID_ACCEL_MIN_SAMPLES) {
+      // Require multiple samples, sustained duration (>= 1000ms), and >= 8 km/h speed gain
+      if (
+        this.consecutiveCount >= SafetyConfig.RAPID_ACCEL_MIN_SAMPLES &&
+        durationMs >= SafetyConfig.RAPID_ACCEL_MIN_DURATION_MS &&
+        speedGain >= 8.0
+      ) {
+        const gForce = Math.round((this.maxAccelRecorded / 9.81) * 100) / 100;
         const severity = this.maxAccelRecorded >= SafetyConfig.RAPID_ACCEL_CRITICAL_MS2 ? 'MEDIUM' : 'LOW';
         const confidence = Math.min(
           0.96,
-          0.75 +
-            Math.min(0.12, (this.maxAccelRecorded - threshold) * 0.05) +
-            (motionAgrees ? 0.08 : 0.03) +
+          0.76 +
+            Math.min(0.11, (this.maxAccelRecorded - threshold) * 0.05) +
+            (motionAgrees ? 0.08 : 0.02) +
             Math.min(0.05, this.consecutiveCount * 0.015)
         );
 
@@ -133,15 +177,17 @@ export class AccelerationDetector {
           magnitude: Math.round(this.maxAccelRecorded * 100) / 100,
           duration: Math.round(duration * 10) / 10,
           evidence: [
-            `Acceleration ${accelMs2.toFixed(1)} m/s² exceeds ${threshold} m/s² threshold`,
-            `Speed increased from ${this.speedAtCandidateStart.toFixed(0)} to ${currentSpeed.toFixed(0)} km/h across ${this.consecutiveCount} samples`,
-            motionAgrees ? 'Accelerometer dynamic energy confirms forward surge' : 'Kinematic speed derivative confirmed',
+            `Kinematic Δv/Δt = +${this.maxAccelRecorded.toFixed(2)} m/s² (${gForce.toFixed(2)}g) exceeds ${threshold} m/s²`,
+            `Speed surged from ${this.speedAtCandidateStart.toFixed(0)} to ${currentSpeed.toFixed(0)} km/h (+${speedGain.toFixed(0)} km/h) over ${duration.toFixed(1)}s (${this.consecutiveCount} samples)`,
+            motionAgrees ? 'Accelerometer dynamic energy confirms forward surge' : 'Multi-sample GPS kinematic derivative confirmed',
           ],
           sourceSignals,
           extra: {
             speedBefore: Math.round(this.speedAtCandidateStart),
             speedAfter: Math.round(currentSpeed),
             acceleration: Math.round(this.maxAccelRecorded * 100) / 100,
+            gForce,
+            sampleCount: this.consecutiveCount,
           },
         };
 

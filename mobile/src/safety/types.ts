@@ -10,7 +10,8 @@ export type SafetyEventType =
   | 'HARD_BRAKING'
   | 'HARSH_CORNERING'
   | 'OVERSPEEDING'
-  | 'POSSIBLE_DISTRACTED_DRIVING';
+  | 'POSSIBLE_DISTRACTED_DRIVING'
+  | 'CRASH_DETECTED';
 
 export type SafetySeverity = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 
@@ -97,6 +98,8 @@ export interface SafetyDebugState {
   rapidAcceleration: 'No' | 'Potential' | 'Yes';
   harshCornering: 'No' | 'Potential' | 'Yes';
   possibleDistraction: 'No' | 'Potential' | 'Yes';
+  crashDetected?: 'No' | 'Potential' | 'Yes';
+  peakImpactG?: number;
   currentSafetyState: SafetyStateMachineState;
   lastConfirmedEvent?: SafetyEvent;
   activeCooldowns: Record<string, number>;

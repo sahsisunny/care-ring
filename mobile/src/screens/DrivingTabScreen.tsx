@@ -15,7 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons, Feather, MaterialIcons } from '@expo/vector-icons';
 import { Colors, getWebGlassCardStyle, getWebGlassTileStyle } from '../theme/colors';
 import { useTheme } from '../theme/ThemeContext';
-import { MemberData } from '../models/Member';
+import { MemberData, getUnifiedMemberStatus } from '../models/Member';
 import { Avatar } from '../components/Avatar';
 import { WeeklyDriveReportModal } from '../components/modals/WeeklyDriveReportModal';
 import { authService } from '../services/AuthService';
@@ -28,6 +28,7 @@ import { formatTripDayLabel, formatTripTimeRange, formatEventDateTime } from '..
 import { distancePreferencesService } from '../services/DistancePreferencesService';
 import { formatSpeed } from '../utils/geoMath';
 import { syncService } from '../services/SyncService';
+import { safetyService } from '../services/SafetyService';
 
 export type DriverSafetyEventType = 'speeding' | 'distracted' | 'rapidAccel' | 'hardBraking' | 'harshCornering';
 
@@ -85,9 +86,11 @@ export const DrivingTabScreen: React.FC<DrivingTabScreenProps> = React.memo(({
 
   const [showWeeklyReport, setShowWeeklyReport] = useState(false);
   const [selectedSafetyEvent, setSelectedSafetyEvent] = useState<DriverSafetyEventType | null>(null);
+  const [crashProtectionEnabled, setCrashProtectionEnabled] = useState(true);
   const [distancePrefs, setDistancePrefs] = useState(() => distancePreferencesService.getPreferencesSync());
 
   useEffect(() => {
+    safetyService.isCrashDetectionEnabled().then(setCrashProtectionEnabled).catch(() => {});
     return distancePreferencesService.subscribe(setDistancePrefs);
   }, []);
 
@@ -285,7 +288,7 @@ export const DrivingTabScreen: React.FC<DrivingTabScreenProps> = React.memo(({
       key: 'speeding',
       label: 'Speeding Events',
       count: speedingCount,
-      subLabel: topSpeed > 0 ? `Top: ${formatSpeed(topSpeed, distancePrefs.unit)}` : 'Zero speeding',
+      subLabel: topSpeed >= 15 ? `Top: ${formatSpeed(topSpeed, distancePrefs.unit)}` : 'Zero speeding',
       icon: 'speedometer-outline',
       iconType: 'ion',
       iconColor: Colors.speeding,
@@ -717,14 +720,25 @@ export const DrivingTabScreen: React.FC<DrivingTabScreenProps> = React.memo(({
           {
             paddingTop: headerPaddingTop,
             backgroundColor: colors.card,
-            borderBottomColor: colors.divider,
+            borderBottomColor: colors.cardBorder,
           },
         ]}
       >
         <View style={styles.headerTitleWrap}>
           <Text style={[styles.headerTitle, { color: colors.textMain }]}>Driving Safety</Text>
           <Text style={[styles.headerSubtitle, { color: colors.textMuted }]}>
-            Driving scores, weekly safety reports & route history
+            Weekly telemetry, circle leaderboard &amp; route history
+          </Text>
+        </View>
+        <View
+          style={[
+            styles.headerScoreChip,
+            { backgroundColor: colors.primaryLight, borderColor: colors.primaryBorder },
+          ]}
+        >
+          <Ionicons name="speedometer" size={14} color={colors.primary} />
+          <Text style={[styles.headerScoreChipText, { color: colors.primary }]}>
+            {familyScore}/100
           </Text>
         </View>
       </View>
@@ -752,9 +766,9 @@ export const DrivingTabScreen: React.FC<DrivingTabScreenProps> = React.memo(({
             setModalMemberReport(selfDriverReport);
             setShowWeeklyReport(true);
           }}
-          style={[styles.heroCard, { backgroundColor: colors.tileBg, borderColor: colors.tileBorder }, webGlassTile]}
+          style={[styles.heroCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }, webGlassTile]}
         >
-          <View style={[styles.heroScoreCircle, { backgroundColor: isDark ? 'rgba(99, 102, 241, 0.15)' : '#EEF2FF', borderColor: getScoreColor(familyScore) }]}>
+          <View style={[styles.heroScoreCircle, { backgroundColor: colors.primaryLight, borderColor: getScoreColor(familyScore) }]}>
             <Text style={[styles.heroScoreNumber, { color: getScoreColor(familyScore) }]}>{familyScore}</Text>
             <Text style={[styles.heroScoreMax, { color: colors.textMuted }]}>/100</Text>
           </View>
@@ -768,8 +782,19 @@ export const DrivingTabScreen: React.FC<DrivingTabScreenProps> = React.memo(({
                 : 'Good driving • Minor speed or accel events'}
             </Text>
             <View style={styles.statusTag}>
-              <Ionicons name="shield-checkmark" size={11} color="#10B981" />
-              <Text style={styles.statusTagText}>CRASH PROTECTION ACTIVE</Text>
+              <Ionicons
+                name="shield-checkmark"
+                size={11}
+                color={crashProtectionEnabled ? '#10B981' : '#F59E0B'}
+              />
+              <Text
+                style={[
+                  styles.statusTagText,
+                  { color: crashProtectionEnabled ? '#10B981' : '#F59E0B' },
+                ]}
+              >
+                {crashProtectionEnabled ? 'CRASH PROTECTION ACTIVE' : 'CRASH PROTECTION PAUSED'}
+              </Text>
             </View>
           </View>
           <View style={[styles.heroActionPill, { backgroundColor: isDark ? 'rgba(79, 70, 229, 0.25)' : '#F5F3FF' }]}>
@@ -886,23 +911,23 @@ export const DrivingTabScreen: React.FC<DrivingTabScreenProps> = React.memo(({
                     {driver.fullName.replace(/\s*\(You\)/gi, '').trim()} {driver.userId === currentUserId ? '(You)' : ''}
                   </Text>
                   {(() => {
-                    const isMoving = driver.isMoving || ((driver.speed || 0) >= 1.8 && !driver.isStationary);
-                    const activity = (isMoving || (driver.activityType && driver.activityType !== 'stationary'))
-                      ? getMovementActivity(driver.speed, driver.isStationary, driver.activityType)
-                      : null;
-                    if (activity) {
+                    const unified = getUnifiedMemberStatus(driver, {
+                      isSelf: driver.userId === currentUserId,
+                      unit: distancePrefs.unit,
+                    });
+                    if (unified.isMoving && unified.activity) {
                       return (
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
-                          <AnimatedActivityEmoji activity={activity} size={11} />
-                          <Text style={[styles.menuSub, { color: activity.color, fontWeight: '700' }]}>
-                            {activity.label} {formatSpeed(driver.speed || 0, distancePrefs.unit)}
+                          <AnimatedActivityEmoji activity={unified.activity} size={11} />
+                          <Text style={[styles.menuSub, { color: unified.activity.color, fontWeight: '700' }]}>
+                            {unified.label}
                           </Text>
                         </View>
                       );
                     }
                     return (
                       <Text style={[styles.menuSub, { color: colors.textMuted }]}>
-                        Safe Driver
+                        {unified.label}
                       </Text>
                     );
                   })()}
@@ -1024,20 +1049,33 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 20,
-    paddingBottom: 14,
-    borderBottomWidth: 1,
+    paddingBottom: 16,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   headerTitleWrap: {
     flex: 1,
   },
-  headerTitle: {
-    fontSize: 22,
+  headerScoreChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  headerScoreChipText: {
+    fontSize: 12,
     fontWeight: '800',
-    letterSpacing: -0.3,
+  },
+  headerTitle: {
+    fontSize: 24,
+    fontWeight: '800',
+    letterSpacing: -0.5,
   },
   headerSubtitle: {
-    fontSize: 12,
-    marginTop: 2,
+    fontSize: 13,
+    marginTop: 3,
   },
   headerRightActions: {
     flexDirection: 'row',

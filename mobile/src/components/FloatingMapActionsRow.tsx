@@ -14,6 +14,7 @@ export interface FloatingMapActionsRowProps {
   hiddenTranslateY?: number;
   isExpanded?: boolean;
   isSelfInBubble?: boolean;
+  hasOverflowAvatar?: boolean;
   mapBearing?: number;
   onCheckInTapped?: () => void;
   onGhostModeTapped?: () => void;
@@ -34,6 +35,7 @@ export const FloatingMapActionsRow: React.FC<FloatingMapActionsRowProps> = React
   hiddenTranslateY,
   isExpanded = false,
   isSelfInBubble = false,
+  hasOverflowAvatar = false,
   mapBearing = 0,
   onCheckInTapped,
   onGhostModeTapped,
@@ -106,7 +108,7 @@ export const FloatingMapActionsRow: React.FC<FloatingMapActionsRowProps> = React
       style={[
         styles.floatingMapActionsRow,
         {
-          bottom: COLLAPSED_HEIGHT + 16,
+          bottom: COLLAPSED_HEIGHT + (hasOverflowAvatar ? 44 : 16),
           opacity: floatingActionsOpacity,
           transform: [
             { translateY: floatingActionsTranslateY },
@@ -127,8 +129,8 @@ export const FloatingMapActionsRow: React.FC<FloatingMapActionsRowProps> = React
           style={[
             styles.helpPillBtn,
             {
-              backgroundColor: isDark ? 'rgba(239, 68, 68, 0.95)' : '#EF4444',
-              borderColor: isDark ? '#F87171' : '#DC2626',
+              backgroundColor: colors.sos,
+              borderColor: colors.sosDark,
             },
             styles.helpPillShadow,
           ]}

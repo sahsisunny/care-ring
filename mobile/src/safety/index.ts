@@ -10,6 +10,7 @@ export * from './BrakingDetector';
 export * from './CorneringDetector';
 export * from './OverspeedDetector';
 export * from './DistractionDetector';
+export * from './CrashDetector';
 export * from './SafetyEventStateMachine';
 export * from './SafetyEventScorer';
 export * from './SafetyEventManager';

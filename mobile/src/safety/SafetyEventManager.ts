@@ -32,10 +32,15 @@ export class SafetyEventManager {
     severity: SafetySeverity,
     timestamp: number = Date.now()
   ): boolean {
-    const lastTime = this.lastEventTimestamps.get(type) || 0;
-    const cooldownMs = this.getCooldownForType(type);
+    const lastTime = this.lastEventTimestamps.get(type);
+    if (lastTime === undefined) {
+      return false;
+    }
 
-    if (timestamp - lastTime < cooldownMs) {
+    const cooldownMs = this.getCooldownForType(type);
+    const elapsed = timestamp - lastTime;
+
+    if (elapsed >= 0 && elapsed < cooldownMs) {
       // Check if significantly more severe (e.g. previous LOW/MEDIUM, new is CRITICAL)
       const lastSeverity = this.lastEventSeverities.get(type);
       if (
@@ -109,6 +114,8 @@ export class SafetyEventManager {
         return SafetyConfig.COOLDOWN_OVERSPEEDING_MS;
       case 'POSSIBLE_DISTRACTED_DRIVING':
         return SafetyConfig.COOLDOWN_DISTRACTION_MS;
+      case 'CRASH_DETECTED':
+        return SafetyConfig.COOLDOWN_CRASH_MS;
     }
   }
 

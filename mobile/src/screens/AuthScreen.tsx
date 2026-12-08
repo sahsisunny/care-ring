@@ -24,9 +24,9 @@ import { authService } from '../services/AuthService';
 import { googleAuthService } from '../services/GoogleAuthService';
 import { appleAuthService } from '../services/AppleAuthService';
 import { Colors } from '../theme/colors';
+import { useTheme } from '../theme/ThemeContext';
 import { Avatar } from '../components/Avatar';
 import { ServerConfigModal } from '../components/modals/ServerConfigModal';
-import { DevDirectLoginModal } from '../components/modals/DevDirectLoginModal';
 import { serverConfigService } from '../services/ServerConfigService';
 import {
   LANDING_PAGE_URL,
@@ -35,13 +35,6 @@ import {
 } from '../constants/urls';
 import { InlineButtonLoader } from '../components/common/Loader';
 import { navigationService } from '../services/NavigationService';
-import Constants, { ExecutionEnvironment } from 'expo-constants';
-
-// Detect if running inside Expo Go (hidden for standalone APK/production builds)
-const isExpoGo =
-  Constants.executionEnvironment === ExecutionEnvironment.StoreClient ||
-  (Constants as any).appOwnership === 'expo';
-
 import { PRODUCTION_WS_URL } from '../services/backendUrl';
 
 interface AuthScreenProps {
@@ -66,8 +59,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   onServerChanged,
 }) => {
   const [mode, setMode] = useState<AuthMode>('welcome');
+  const { colors, isDark } = useTheme();
   const [showServerModal, setShowServerModal] = useState(false);
-  const [showDevModal, setShowDevModal] = useState(false);
 
 
   // Account Merge State (when user signs in with Apple/Google and the same email exists on the other provider)
@@ -114,10 +107,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         setMergeData(null);
         return true;
       }
-      if (showDevModal) {
-        setShowDevModal(false);
-        return true;
-      }
       if (showServerModal) {
         setShowServerModal(false);
         return true;
@@ -142,7 +131,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
     const unregister = navigationService.registerBackHandler('auth_screen', handleAuthBack, 80);
     return () => unregister();
-  }, [mergeData, showServerModal, showDevModal, mode]);
+  }, [mergeData, showServerModal, mode]);
 
   // Pick Avatar from Gallery
   const handlePickAvatar = async () => {
@@ -465,10 +454,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   };
 
   return (
-    <View style={styles.safeArea}>
+    <View style={[styles.safeArea, { backgroundColor: colors.background }]}>
       <ScrollView
         ref={scrollRef}
-        contentContainerStyle={[styles.scrollContent, { paddingTop: statusBarHeight + 16 }]}
+        contentContainerStyle={[styles.scrollContent, { paddingTop: statusBarHeight + 20 }]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="none"
         showsVerticalScrollIndicator={false}
@@ -476,60 +465,81 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         bounces={true}
       >
         {/* ─── 1. App Header & Branding ─── */}
-        <View style={styles.logoBadgeContainer}>
-          <Image
-            source={require('../../assets/icon.png')}
-            style={styles.logoImage}
-            resizeMode="cover"
-          />
+        <View style={styles.heroHeader}>
+          <View
+            style={[
+              styles.logoBadgeContainer,
+              {
+                borderColor: isDark ? 'rgba(59, 130, 246, 0.35)' : colors.primaryBorder,
+                shadowColor: colors.primary,
+              },
+            ]}
+          >
+            <Image
+              source={require('../../assets/icon.png')}
+              style={styles.logoImage}
+              resizeMode="cover"
+            />
+          </View>
+          <View style={[styles.heroPill, { backgroundColor: colors.primaryLight, borderColor: colors.primaryBorder }]}>
+            <View style={[styles.heroPillDot, { backgroundColor: colors.success }]} />
+            <Text style={[styles.heroPillText, { color: colors.primary }]}>ENTERPRISE FAMILY SAFETY</Text>
+          </View>
+          <Text style={[styles.appTitle, { color: colors.textMain }]}>CareRing</Text>
         </View>
-
-        <Text style={styles.appTitle}>CareRing</Text>
 
         {mode === 'welcome' ? (
           <>
-            <Text style={styles.appSubtitle}>
-              Live family safety network, real-time GPS circles, and instant emergency alerts.
+            <Text style={[styles.appSubtitle, { color: colors.textSecondary }]}>
+              Real-time family location circles, intelligent crash &amp; drive safety, and instant SOS alerts.
             </Text>
 
             {/* Feature Highlights Grid */}
-            <View style={styles.featuresCard}>
+            <View
+              style={[
+                styles.featuresCard,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.cardBorder,
+                },
+              ]}
+            >
               <View style={styles.featureItem}>
-                <View style={[styles.featureIconBubble, { backgroundColor: '#EEF2FF' }]}>
-                  <Ionicons name="navigate-circle" size={20} color={Colors.primary} />
+                <View style={[styles.featureIconBubble, { backgroundColor: colors.primaryLight }]}>
+                  <Ionicons name="navigate-circle" size={21} color={colors.primary} />
                 </View>
                 <View style={styles.featureTextCol}>
-                  <Text style={styles.featureTitle}>Real-Time GPS Circles</Text>
-                  <Text style={styles.featureDesc}>
-                    Live location radar, battery levels & place check-ins.
+                  <Text style={[styles.featureTitle, { color: colors.textMain }]}>Live GPS Circles</Text>
+                  <Text style={[styles.featureDesc, { color: colors.textMuted }]}>
+                    Real-time radar, battery status &amp; place arrival alerts.
                   </Text>
                 </View>
               </View>
 
-              <View style={styles.featureDivider} />
+              <View style={[styles.featureDivider, { backgroundColor: colors.divider }]} />
 
               <View style={styles.featureItem}>
-                <View style={[styles.featureIconBubble, { backgroundColor: '#ECFDF5' }]}>
-                  <Ionicons name="shield-checkmark" size={20} color="#10B981" />
+                <View style={[styles.featureIconBubble, { backgroundColor: colors.successSoft }]}>
+                  <Ionicons name="shield-checkmark" size={21} color={colors.success} />
                 </View>
                 <View style={styles.featureTextCol}>
-                  <Text style={styles.featureTitle}>Intelligent Driving Safety</Text>
-                  <Text style={styles.featureDesc}>
-                    Crash detection, speeding & hard braking alerts.
+                  <Text style={[styles.featureTitle, { color: colors.textMain }]}>Drive &amp; Crash Protection</Text>
+                  <Text style={[styles.featureDesc, { color: colors.textMuted }]}>
+                    24/7 crash detection, speeding &amp; trip safety scores.
                   </Text>
                 </View>
               </View>
 
-              <View style={styles.featureDivider} />
+              <View style={[styles.featureDivider, { backgroundColor: colors.divider }]} />
 
               <View style={styles.featureItem}>
-                <View style={[styles.featureIconBubble, { backgroundColor: '#FEF3C7' }]}>
-                  <Ionicons name="lock-closed" size={20} color="#F59E0B" />
+                <View style={[styles.featureIconBubble, { backgroundColor: colors.accentCyanSoft }]}>
+                  <Ionicons name="lock-closed" size={21} color={colors.accentCyan} />
                 </View>
                 <View style={styles.featureTextCol}>
-                  <Text style={styles.featureTitle}>Private & Encrypted</Text>
-                  <Text style={styles.featureDesc}>
-                    Your location stays strictly between your family circle.
+                  <Text style={[styles.featureTitle, { color: colors.textMain }]}>Private &amp; Encrypted</Text>
+                  <Text style={[styles.featureDesc, { color: colors.textMuted }]}>
+                    End-to-end circle privacy. Never sold or shared with third parties.
                   </Text>
                 </View>
               </View>
@@ -537,9 +547,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
             {/* Error Banner */}
             {errorMessage && (
-              <View style={styles.errorBox}>
-                <Ionicons name="alert-circle" size={18} color={Colors.sos} />
-                <Text style={styles.errorText}>{errorMessage}</Text>
+              <View style={[styles.errorBox, { backgroundColor: colors.dangerSoft, borderColor: colors.sosBorder }]}>
+                <Ionicons name="alert-circle" size={18} color={colors.sos} />
+                <Text style={[styles.errorText, { color: colors.sos }]}>{errorMessage}</Text>
               </View>
             )}
 
@@ -549,16 +559,25 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 activeOpacity={0.88}
                 onPress={handleContinueWithApple}
                 disabled={isAuthenticating}
-                style={styles.applePrimaryBtn}
+                style={[
+                  styles.applePrimaryBtn,
+                  { backgroundColor: isDark ? '#FFFFFF' : '#0B1220' },
+                ]}
               >
                 {appleLoading ? (
-                  <InlineButtonLoader size={18} color="#FFFFFF" label="Connecting with Apple..." />
+                  <InlineButtonLoader
+                    size={18}
+                    color={isDark ? '#0B1220' : '#FFFFFF'}
+                    label="Connecting with Apple..."
+                  />
                 ) : (
                   <View style={styles.socialBtnInner}>
                     <View style={styles.socialIconWrapper}>
-                      <Ionicons name="logo-apple" size={20} color="#FFFFFF" />
+                      <Ionicons name="logo-apple" size={20} color={isDark ? '#0B1220' : '#FFFFFF'} />
                     </View>
-                    <Text style={styles.appleBtnText}>Continue with Apple</Text>
+                    <Text style={[styles.appleBtnText, { color: isDark ? '#0B1220' : '#FFFFFF' }]}>
+                      Continue with Apple
+                    </Text>
                   </View>
                 )}
               </TouchableOpacity>
@@ -569,24 +588,32 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               activeOpacity={0.88}
               onPress={handleContinueWithActualGoogle}
               disabled={isAuthenticating}
-              style={styles.googlePrimaryBtn}
+              style={[
+                styles.googlePrimaryBtn,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.cardBorder,
+                },
+              ]}
             >
               {googleLoading ? (
-                <InlineButtonLoader size={18} color="#1F2937" label="Connecting with Google..." />
+                <InlineButtonLoader size={18} color={colors.textMain} label="Connecting with Google..." />
               ) : (
                 <View style={styles.socialBtnInner}>
                   <View style={styles.socialIconWrapper}>
                     <Ionicons name="logo-google" size={20} color="#EA4335" />
                   </View>
-                  <Text style={styles.googleBtnText}>Continue with Google</Text>
+                  <Text style={[styles.googleBtnText, { color: colors.textMain }]}>
+                    Continue with Google
+                  </Text>
                 </View>
               )}
             </TouchableOpacity>
 
             {/* Trust & Privacy Notice */}
             <View style={styles.trustBadge}>
-              <Ionicons name="shield-checkmark-outline" size={13} color="#64748B" />
-              <Text style={styles.trustBadgeText}>
+              <Ionicons name="shield-checkmark-outline" size={13} color={colors.textMuted} />
+              <Text style={[styles.trustBadgeText, { color: colors.textMuted }]}>
                 {Platform.OS === 'ios'
                   ? 'Zero passwords required • Official Apple & Google OAuth'
                   : 'Zero passwords required • Official Google OAuth'}
@@ -595,17 +622,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
             {/* Legal Notice */}
             <View style={styles.legalNoticeContainer}>
-              <Text style={styles.legalNoticeText}>
+              <Text style={[styles.legalNoticeText, { color: colors.textMuted }]}>
                 By continuing, you agree to CareRing's{' '}
                 <Text
-                  style={styles.legalLinkText}
+                  style={[styles.legalLinkText, { color: colors.primary }]}
                   onPress={() => Linking.openURL(TERMS_OF_SERVICE_URL)}
                 >
                   Terms
                 </Text>{' '}
-                &{' '}
+                &amp;{' '}
                 <Text
-                  style={styles.legalLinkText}
+                  style={[styles.legalLinkText, { color: colors.primary }]}
                   onPress={() => Linking.openURL(PRIVACY_POLICY_URL)}
                 >
                   Privacy Policy
@@ -613,42 +640,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 .
               </Text>
             </View>
-
-            {/* ─── OPTION 3: Developer Direct Login (Expo Go only) ─── */}
-            {isExpoGo && (
-              <>
-                <View style={styles.devDividerRow}>
-                  <View style={styles.devDividerLine} />
-                  <View style={styles.devBadgePill}>
-                    <Ionicons name="terminal-outline" size={11} color="#6366F1" />
-                    <Text style={styles.devBadgeText}>DEV MODE</Text>
-                  </View>
-                  <View style={styles.devDividerLine} />
-                </View>
-
-                <TouchableOpacity
-                  activeOpacity={0.88}
-                  onPress={() => setShowDevModal(true)}
-                  disabled={isAuthenticating}
-                  style={styles.devDirectBtn}
-                >
-                  <View style={styles.devBtnInner}>
-                    <View style={styles.devIconWrapper}>
-                      <Ionicons name="code-slash" size={20} color="#6366F1" />
-                    </View>
-                    <View style={styles.devBtnTextCol}>
-                      <Text style={styles.devBtnTitle}>Developer Direct Login</Text>
-                      <Text style={styles.devBtnSubtitle}>
-                        Login directly with Email & Name • Bypass OAuth
-                      </Text>
-                    </View>
-                    <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
-                  </View>
-                </TouchableOpacity>
-              </>
-            )}
-
-
           </>
         ) : (
           /* ─── 2. Profile Setup Mode (Shown right after authentication) ─── */
@@ -669,33 +660,33 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </View>
             </View>
 
-            <Text style={styles.sectionHeaderTitle}>Customize Your Profile</Text>
-            <Text style={styles.sectionHeaderSubtitle}>
+            <Text style={[styles.sectionHeaderTitle, { color: colors.textMain }]}>Customize Your Profile</Text>
+            <Text style={[styles.sectionHeaderSubtitle, { color: colors.textSecondary }]}>
               Update how your name and photo appear to circle members. Your {authProvider === 'apple' ? 'Apple' : 'Google'} email is securely linked.
             </Text>
 
             {/* Profile Photo Editor */}
-            <View style={styles.avatarEditCard}>
+            <View style={[styles.avatarEditCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
               <View style={styles.avatarWithBadgeWrapper}>
                 <Avatar
                   name={fullName || 'U'}
                   avatarUrl={uploadedAvatar}
                   size={84}
                   borderWidth={3}
-                  borderColor={Colors.primary}
+                  borderColor={colors.primary}
                 />
                 <TouchableOpacity
                   activeOpacity={0.85}
                   onPress={handlePickAvatar}
-                  style={styles.floatingCameraBadge}
+                  style={[styles.floatingCameraBadge, { backgroundColor: colors.primary }]}
                 >
                   <Feather name="camera" size={15} color="#FFFFFF" />
                 </TouchableOpacity>
               </View>
 
               <View style={styles.avatarDetailsCol}>
-                <Text style={styles.fieldLabel}>Profile Photo</Text>
-                <Text style={styles.fieldSubLabel}>
+                <Text style={[styles.fieldLabel, { color: colors.textMain }]}>Profile Photo</Text>
+                <Text style={[styles.fieldSubLabel, { color: colors.textMuted }]}>
                   {uploadedAvatar ? 'Custom photo selected' : 'Initial / social avatar'}
                 </Text>
 
@@ -703,29 +694,29 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <TouchableOpacity
                     activeOpacity={0.8}
                     onPress={handlePickAvatar}
-                    style={styles.avatarSmallBtn}
+                    style={[styles.avatarSmallBtn, { backgroundColor: colors.primaryLight, borderColor: colors.primaryBorder }]}
                   >
-                    <Feather name="image" size={13} color={Colors.primary} />
-                    <Text style={styles.avatarSmallBtnText}>Gallery</Text>
+                    <Feather name="image" size={13} color={colors.primary} />
+                    <Text style={[styles.avatarSmallBtnText, { color: colors.primary }]}>Gallery</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
                     activeOpacity={0.8}
                     onPress={handleTakeAvatarPhoto}
-                    style={styles.avatarSmallBtn}
+                    style={[styles.avatarSmallBtn, { backgroundColor: colors.primaryLight, borderColor: colors.primaryBorder }]}
                   >
-                    <Feather name="camera" size={13} color={Colors.primary} />
-                    <Text style={styles.avatarSmallBtnText}>Camera</Text>
+                    <Feather name="camera" size={13} color={colors.primary} />
+                    <Text style={[styles.avatarSmallBtnText, { color: colors.primary }]}>Camera</Text>
                   </TouchableOpacity>
 
                   {uploadedAvatar && (
                     <TouchableOpacity
                       activeOpacity={0.8}
                       onPress={() => setUploadedAvatar(null)}
-                      style={styles.avatarRemoveSmallBtn}
+                      style={[styles.avatarRemoveSmallBtn, { backgroundColor: colors.dangerSoft }]}
                     >
-                      <Feather name="trash-2" size={13} color="#EF4444" />
-                      <Text style={styles.avatarRemoveSmallBtnText}>Reset</Text>
+                      <Feather name="trash-2" size={13} color={colors.danger} />
+                      <Text style={[styles.avatarRemoveSmallBtnText, { color: colors.danger }]}>Reset</Text>
                     </TouchableOpacity>
                   )}
                 </View>
@@ -733,64 +724,64 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </View>
 
             {/* Profile Form Card */}
-            <View style={styles.setupCard}>
+            <View style={[styles.setupCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
               {/* Field 1: Full Name (Editable) */}
-              <Text style={styles.inputLabelText}>Full Name</Text>
-              <View style={styles.inputContainer}>
+              <Text style={[styles.inputLabelText, { color: colors.textMain }]}>Full Name</Text>
+              <View style={[styles.inputContainer, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder }]}>
                 <Ionicons
                   name="person-outline"
                   size={18}
-                  color={Colors.primary}
+                  color={colors.primary}
                   style={styles.inputIcon}
                 />
                 <TextInput
                   value={fullName}
                   onChangeText={setFullName}
                   placeholder="e.g. Sunny Sahsi or Dad"
-                  placeholderTextColor="#94A3B8"
-                  style={styles.inputField}
+                  placeholderTextColor={colors.textMuted}
+                  style={[styles.inputField, { color: colors.textMain }]}
                   autoCapitalize="words"
                   returnKeyType="next"
                 />
               </View>
 
               {/* Field 2: Mobile Phone Number (Editable) */}
-              <Text style={[styles.inputLabelText, { marginTop: 14 }]}>
+              <Text style={[styles.inputLabelText, { marginTop: 14, color: colors.textMain }]}>
                 Mobile Phone Number
               </Text>
-              <Text style={styles.inputHelperText}>
-                Used for emergency SOS calls & circle safety notifications
+              <Text style={[styles.inputHelperText, { color: colors.textMuted }]}>
+                Used for emergency SOS calls &amp; circle safety notifications
               </Text>
-              <View style={styles.inputContainer}>
+              <View style={[styles.inputContainer, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder }]}>
                 <Ionicons
                   name="call-outline"
                   size={18}
-                  color={Colors.primary}
+                  color={colors.primary}
                   style={styles.inputIcon}
                 />
                 <TextInput
                   value={phone}
                   onChangeText={setPhone}
                   placeholder="+1 (555) 000-0000"
-                  placeholderTextColor="#94A3B8"
+                  placeholderTextColor={colors.textMuted}
                   keyboardType="phone-pad"
-                  style={styles.inputField}
+                  style={[styles.inputField, { color: colors.textMain }]}
                   returnKeyType="done"
                   onSubmitEditing={handleSaveProfileSetup}
                 />
               </View>
 
               {/* Field 3: Verified Email (LOCKED / NOT EDITABLE) */}
-              <Text style={[styles.inputLabelText, { marginTop: 14 }]}>
+              <Text style={[styles.inputLabelText, { marginTop: 14, color: colors.textMain }]}>
                 Verified Account Email
               </Text>
-              <View style={styles.lockedEmailContainer}>
+              <View style={[styles.lockedEmailContainer, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}>
                 <View style={styles.lockedEmailRow}>
                   {authProvider === 'apple' ? (
                     <Ionicons
                       name="logo-apple"
                       size={17}
-                      color="#0F172A"
+                      color={colors.textMain}
                       style={{ marginRight: 8 }}
                     />
                   ) : (
@@ -801,15 +792,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       style={{ marginRight: 8 }}
                     />
                   )}
-                  <Text style={styles.lockedEmailText} numberOfLines={1}>
+                  <Text style={[styles.lockedEmailText, { color: colors.textMain }]} numberOfLines={1}>
                     {userEmail || 'user@example.com'}
                   </Text>
-                  <View style={styles.lockedBadge}>
-                    <Feather name="lock" size={11} color="#64748B" />
-                    <Text style={styles.lockedBadgeText}>Locked</Text>
+                  <View style={[styles.lockedBadge, { backgroundColor: colors.card }]}>
+                    <Feather name="lock" size={11} color={colors.textMuted} />
+                    <Text style={[styles.lockedBadgeText, { color: colors.textMuted }]}>Locked</Text>
                   </View>
                 </View>
-                <Text style={styles.lockedEmailCaption}>
+                <Text style={[styles.lockedEmailCaption, { color: colors.textMuted }]}>
                   Verified by {authProvider === 'apple' ? 'Apple' : 'Google'}. Permanently linked to your account.
                 </Text>
               </View>
@@ -997,16 +988,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           }
         }}
       />
-
-      {/* ─── Developer Direct Login Modal (Expo Go only) ─── */}
-      {isExpoGo && (
-        <DevDirectLoginModal
-          visible={showDevModal}
-          onClose={() => setShowDevModal(false)}
-          backendWsUrl={backendWsUrl}
-          onAuthenticated={onAuthenticated}
-        />
-      )}
     </View>
   );
 };
@@ -1018,31 +999,55 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     flexGrow: 1,
-    paddingHorizontal: 24,
+    paddingHorizontal: 22,
     paddingTop: 24,
     paddingBottom: 100,
     alignItems: 'center',
   },
+  heroHeader: {
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  heroPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+    marginBottom: 10,
+  },
+  heroPillDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  heroPillText: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
   logoBadgeContainer: {
-    width: 88,
-    height: 88,
+    width: 84,
+    height: 84,
     borderRadius: 24,
     overflow: 'hidden',
-    backgroundColor: '#0A0F1D',
+    backgroundColor: '#060913',
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: Colors.primary,
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.28,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.25,
     shadowRadius: 16,
     elevation: 8,
-    marginBottom: 16,
+    marginBottom: 14,
     borderWidth: 1.5,
-    borderColor: '#C7D2FE',
+    borderColor: '#BFDBFE',
   },
   logoImage: {
-    width: 88,
-    height: 88,
+    width: 84,
+    height: 84,
     borderRadius: 24,
   },
   appTitle: {

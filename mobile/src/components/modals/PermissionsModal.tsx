@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Modal,
   View,
@@ -10,10 +10,12 @@ import {
   AppState,
   AppStateStatus,
 } from 'react-native';
-import { Ionicons, MaterialIcons, Feather } from '@expo/vector-icons';
+import { Ionicons } from '@expo/vector-icons';
 import { backgroundLocationService, PermissionsStatus } from '../../services/BackgroundLocationService';
 import { useTheme } from '../../theme/ThemeContext';
 import { InlineButtonLoader } from '../common/Loader';
+import { ActionButton, StatusPill } from '../common/UIPrimitives';
+import { hapticService } from '../../services/HapticService';
 
 interface PermissionsModalProps {
   visible?: boolean;
@@ -30,6 +32,9 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
 }) => {
   const { colors, isDark } = useTheme();
   const [loading, setLoading] = useState(false);
+  const [activeRequest, setActiveRequest] = useState<string | null>(null);
+  const [disclosureAccepted, setDisclosureAccepted] = useState(false);
+  const [showDisclosureStep, setShowDisclosureStep] = useState(false);
   const [status, setStatus] = useState<PermissionsStatus>({
     foregroundLocation: false,
     backgroundLocation: false,
@@ -38,21 +43,23 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
     allGranted: false,
   });
 
-  const checkStatus = async () => {
-    const res = await backgroundLocationService.checkPermissions();
+  const checkStatus = useCallback(async () => {
+    const [res, accepted] = await Promise.all([
+      backgroundLocationService.checkPermissions(),
+      backgroundLocationService.hasAcceptedBackgroundDisclosure(),
+    ]);
     setStatus(res);
-    if (res.allGranted) {
+    setDisclosureAccepted(accepted);
+    if (res.allGranted && !isEmbedded) {
       onPermissionsGranted?.();
       onClose();
     }
-  };
+  }, [isEmbedded, onClose, onPermissionsGranted]);
 
   useEffect(() => {
     if (!visible) return;
-
     checkStatus();
 
-    // Re-check permissions automatically when user returns from iOS Settings or Android Settings
     const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
       if (nextState === 'active') {
         checkStatus();
@@ -62,269 +69,386 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
     return () => {
       subscription.remove();
     };
-  }, [visible]);
+  }, [visible, checkStatus]);
 
   const handleRequestAll = async () => {
+    if (!disclosureAccepted && !status.backgroundLocation && Platform.OS === 'android') {
+      setShowDisclosureStep(true);
+      return;
+    }
+
     setLoading(true);
     const res = await backgroundLocationService.requestAllPermissions();
     setStatus(res);
     setLoading(false);
 
-    // If location permission is granted (foreground or all), close modal immediately!
     if (res.foregroundLocation || res.allGranted) {
       backgroundLocationService.markPermissionsAutoPrompted();
       onPermissionsGranted?.();
-      onClose();
+      if (!isEmbedded) onClose();
     }
   };
 
+  const handleAcceptDisclosureAndContinue = async () => {
+    hapticService.medium();
+    await backgroundLocationService.acceptBackgroundDisclosure();
+    setDisclosureAccepted(true);
+    setShowDisclosureStep(false);
+
+    setLoading(true);
+    const res = await backgroundLocationService.requestAllPermissions();
+    setStatus(res);
+    setLoading(false);
+
+    if (res.foregroundLocation || res.allGranted) {
+      backgroundLocationService.markPermissionsAutoPrompted();
+      onPermissionsGranted?.();
+      if (!isEmbedded) onClose();
+    }
+  };
+
+  const handleSinglePermission = async (
+    key: 'foreground' | 'background' | 'notifications' | 'activity'
+  ) => {
+    hapticService.light();
+    if (key === 'background' && !disclosureAccepted && Platform.OS === 'android') {
+      setShowDisclosureStep(true);
+      return;
+    }
+
+    setActiveRequest(key);
+    let res: PermissionsStatus;
+    if (key === 'foreground') {
+      res = await backgroundLocationService.requestForegroundLocationPermission();
+    } else if (key === 'background') {
+      res = await backgroundLocationService.requestBackgroundLocationPermission();
+    } else if (key === 'notifications') {
+      res = await backgroundLocationService.requestNotificationsPermission();
+    } else {
+      res = await backgroundLocationService.requestActivityRecognitionPermission();
+    }
+    setStatus(res);
+    setActiveRequest(null);
+  };
+
   const handleOpenSettings = () => {
+    hapticService.light();
     backgroundLocationService.openSystemSettings();
   };
 
   const handleClose = () => {
+    hapticService.light();
     backgroundLocationService.dismissPermissionsPromptForSession();
     onClose();
   };
 
+  const grantedCount = [
+    status.foregroundLocation,
+    status.backgroundLocation,
+    status.notifications,
+    status.activityRecognition,
+  ].filter(Boolean).length;
+
+  const permissionItems: Array<{
+    key: 'foreground' | 'background' | 'notifications' | 'activity';
+    title: string;
+    desc: string;
+    icon: keyof typeof Ionicons.glyphMap;
+    iconColor: string;
+    iconBg: string;
+    granted: boolean;
+    canAskAgain: boolean;
+    badge?: string;
+  }> = [
+    {
+      key: 'foreground',
+      title: 'Precise Location',
+      desc: 'Live GPS position sharing with your family circle.',
+      icon: 'navigate',
+      iconColor: colors.primary,
+      iconBg: colors.primaryLight,
+      granted: status.foregroundLocation,
+      canAskAgain: status.foregroundCanAskAgain ?? true,
+      badge: 'Required',
+    },
+    {
+      key: 'background',
+      title: 'Background Location',
+      desc: 'Arrival/departure place alerts, trip timeline & crash SOS even when closed.',
+      icon: 'infinite',
+      iconColor: colors.success,
+      iconBg: colors.successSoft,
+      granted: status.backgroundLocation,
+      canAskAgain: status.backgroundCanAskAgain ?? true,
+      badge: 'Allow All The Time',
+    },
+    {
+      key: 'notifications',
+      title: 'Safety Notifications',
+      desc: 'SOS alerts, crash countdown & foreground safety status.',
+      icon: 'notifications',
+      iconColor: colors.warning,
+      iconBg: colors.warningSoft,
+      granted: status.notifications,
+      canAskAgain: status.notificationsCanAskAgain ?? true,
+    },
+    {
+      key: 'activity',
+      title: 'Motion & Activity',
+      desc: 'Detects driving, walking & stops while preserving battery.',
+      icon: 'fitness',
+      iconColor: colors.accentCyan,
+      iconBg: colors.accentCyanSoft,
+      granted: status.activityRecognition,
+      canAskAgain: status.activityCanAskAgain ?? true,
+      badge: 'Smart Battery',
+    },
+  ];
+
   const FeaturesContainer: any = isEmbedded ? View : ScrollView;
   const featuresProps = isEmbedded
-    ? { style: { marginBottom: 12 } }
+    ? { style: { marginBottom: 14 } }
     : { style: styles.featuresList, showsVerticalScrollIndicator: false };
+
+  const disclosureView = (
+    <View style={styles.disclosureWrapper}>
+      <View style={[styles.heroIconWrap, { backgroundColor: colors.primaryLight }]}>
+        <Ionicons name="location" size={30} color={colors.primary} />
+      </View>
+      <StatusPill label="Google Play Location Disclosure" tone="primary" icon="shield-checkmark" />
+      <Text style={[styles.title, { color: colors.textMain, marginTop: 12 }]}>
+        Background Location Access
+      </Text>
+      <View
+        style={[
+          styles.disclosureBox,
+          { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder },
+        ]}
+      >
+        <Text style={[styles.disclosureText, { color: colors.textSecondary }]}>
+          <Text style={{ fontWeight: '800', color: colors.textMain }}>CareRing</Text> collects
+          location data to enable real-time family circle location sharing, automatic place
+          arrival/departure alerts, daily trip timeline recording, and emergency crash/SOS
+          dispatch{' '}
+          <Text style={{ fontWeight: '700', color: colors.textMain }}>
+            even when the app is closed or not in use
+          </Text>
+          .
+        </Text>
+        <View style={[styles.disclosureDivider, { backgroundColor: colors.divider }]} />
+        <Text style={[styles.disclosureNote, { color: colors.textMuted }]}>
+          Your location is only shared with members of your private circles and is never sold or
+          used for advertising. You can revoke this anytime in System Settings.
+        </Text>
+      </View>
+
+      <ActionButton
+        title="Agree & Continue"
+        icon="checkmark-circle"
+        onPress={handleAcceptDisclosureAndContinue}
+        loading={loading}
+        style={{ width: '100%', marginTop: 14 }}
+      />
+      <TouchableOpacity
+        onPress={() => setShowDisclosureStep(false)}
+        style={styles.laterBtn}
+        activeOpacity={0.7}
+      >
+        <Text style={[styles.laterText, { color: colors.textMuted }]}>Back</Text>
+      </TouchableOpacity>
+    </View>
+  );
 
   const cardContent = (
     <View
       style={[
         isEmbedded ? { flex: 1, backgroundColor: 'transparent', padding: 0 } : styles.card,
-        !isEmbedded && { backgroundColor: colors.card, borderColor: colors.cardBorder },
+        !isEmbedded && {
+          backgroundColor: colors.card,
+          borderColor: colors.cardBorder,
+        },
       ]}
     >
-      {!isEmbedded && (
+      {showDisclosureStep ? (
+        disclosureView
+      ) : (
         <>
-          {/* Top Shield Icon */}
-          <View style={styles.iconCircle}>
-            <Ionicons name="shield-checkmark" size={36} color="#FFFFFF" />
-          </View>
-
-          <Text style={[styles.title, { color: colors.textMain }]}>
-            24/7 Family Protection &amp; Daily Timeline
-          </Text>
-
-          <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-            To record your daily travel timeline and send emergency arrival &amp; SOS alerts when your phone is in
-            your pocket or the app is closed, CareRing needs background permissions.
-          </Text>
-        </>
-      )}
-
-      <FeaturesContainer {...featuresProps}>
-            {/* 1. Precise GPS */}
-            <View style={[styles.featureItem, { backgroundColor: colors.tileBg }]}>
-              <View style={[styles.featureIconWrap, { backgroundColor: '#EEF2FF' }]}>
-                <Ionicons name="navigate" size={20} color="#4F46E5" />
+          {!isEmbedded && (
+            <View style={styles.headerBlock}>
+              <View style={[styles.heroIconWrap, { backgroundColor: colors.primaryLight }]}>
+                <Ionicons name="shield-checkmark" size={30} color={colors.primary} />
               </View>
-              <View style={styles.featureTextWrap}>
-                <Text style={[styles.featureTitle, { color: colors.textMain }]}>Precise Location</Text>
-                <Text style={[styles.featureDesc, { color: colors.textMuted }]}>
-                  Shows your real-time position with high-precision GPS.
-                </Text>
-              </View>
-              {status.foregroundLocation ? (
-                <Ionicons name="checkmark-circle" size={22} color="#10B981" />
-              ) : (
-                <View style={styles.statusDotPending} />
-              )}
-            </View>
-
-            {/* 2. Background "Allow All the Time" */}
-            <View style={[styles.featureItem, { backgroundColor: colors.tileBg }]}>
-              <View style={[styles.featureIconWrap, { backgroundColor: '#F0FDF4' }]}>
-                <Ionicons name="infinite" size={20} color="#059669" />
-              </View>
-              <View style={styles.featureTextWrap}>
-                <View style={styles.titleBadgeRow}>
-                  <Text style={[styles.featureTitle, { color: colors.textMain }]}>
-                    Background Tracking
-                  </Text>
-                  <View style={styles.requiredBadge}>
-                    <Text style={styles.requiredBadgeText}>Allow All The Time</Text>
-                  </View>
-                </View>
-                <Text style={[styles.featureDesc, { color: colors.textMuted }]}>
-                  Records daily routes, stops, and driving speed even when closed.
-                </Text>
-              </View>
-              {status.backgroundLocation ? (
-                <Ionicons name="checkmark-circle" size={22} color="#10B981" />
-              ) : (
-                <View style={styles.statusDotPending} />
-              )}
-            </View>
-
-            {/* 3. Safety Notifications */}
-            <View style={[styles.featureItem, { backgroundColor: colors.tileBg }]}>
-              <View style={[styles.featureIconWrap, { backgroundColor: '#FEF3C7' }]}>
-                <Ionicons name="notifications" size={20} color="#D97706" />
-              </View>
-              <View style={styles.featureTextWrap}>
-                <Text style={[styles.featureTitle, { color: colors.textMain }]}>Instant Alerts</Text>
-                <Text style={[styles.featureDesc, { color: colors.textMuted }]}>
-                  Keeps the active safety service running and alerts your circle.
-                </Text>
-              </View>
-              {status.notifications ? (
-                <Ionicons name="checkmark-circle" size={22} color="#10B981" />
-              ) : (
-                <View style={styles.statusDotPending} />
-              )}
-            </View>
-
-            {/* 4. Motion & Physical Activity Sensors */}
-            <View style={[styles.featureItem, { backgroundColor: colors.tileBg }]}>
-              <View style={[styles.featureIconWrap, { backgroundColor: '#FDF2F8' }]}>
-                <Ionicons name="fitness" size={20} color="#DB2777" />
-              </View>
-              <View style={styles.featureTextWrap}>
-                <View style={styles.titleBadgeRow}>
-                  <Text style={[styles.featureTitle, { color: colors.textMain }]}>
-                    Motion & Activity
-                  </Text>
-                  <View style={[styles.requiredBadge, { backgroundColor: 'rgba(219, 39, 119, 0.12)' }]}>
-                    <Text style={[styles.requiredBadgeText, { color: '#DB2777' }]}>Smart Battery</Text>
-                  </View>
-                </View>
-                <Text style={[styles.featureDesc, { color: colors.textMuted }]}>
-                  Detects driving, walking, and stops automatically while preserving phone battery.
-                </Text>
-              </View>
-              {status.activityRecognition ? (
-                <Ionicons name="checkmark-circle" size={22} color="#10B981" />
-              ) : (
-                <View style={styles.statusDotPending} />
-              )}
-            </View>
-          </FeaturesContainer>
-
-          {/* Expo Go iOS Notice */}
-          {status.isExpoGo && Platform.OS === 'ios' && (
-            <View
-              style={[
-                styles.iosHintBox,
-                {
-                  backgroundColor: isDark ? 'rgba(59, 130, 246, 0.12)' : '#EFF6FF',
-                  borderColor: isDark ? 'rgba(59, 130, 246, 0.3)' : '#BFDBFE',
-                },
-              ]}
-            >
-              <Ionicons name="information-circle" size={20} color="#2563EB" style={{ marginTop: 1 }} />
-              <View style={styles.hintContent}>
-                <Text style={[styles.iosHintTitle, { color: colors.textMain }]}>
-                  Testing in Expo Go (iOS)
-                </Text>
-                <Text style={[styles.iosHintText, { color: colors.textSecondary }]}>
-                  Apple does not allow "Always" background location inside the Expo Go app.{'\n'}
-                  <Text style={{ fontWeight: '700' }}>"While Using the App"</Text> is fully active for testing. "Always" is automatically available in standalone builds (EAS Build / TestFlight).
-                </Text>
-              </View>
-            </View>
-          )}
-
-          {/* iOS Specific Guidance (for Standalone / Dev Client builds) */}
-          {Platform.OS === 'ios' && !status.backgroundLocation && !status.isExpoGo && (
-            <View
-              style={[
-                styles.iosHintBox,
-                {
-                  backgroundColor: isDark ? 'rgba(79, 70, 229, 0.15)' : '#EEF2FF',
-                  borderColor: isDark ? 'rgba(99, 102, 241, 0.3)' : '#C7D2FE',
-                },
-              ]}
-            >
-              <Ionicons name="information-circle" size={20} color="#4F46E5" style={{ marginTop: 1 }} />
-              <View style={styles.hintContent}>
-                <Text style={[styles.iosHintTitle, { color: colors.textMain }]}>
-                  Why isn't "Always" shown in iOS prompt?
-                </Text>
-                <Text style={[styles.iosHintText, { color: colors.textSecondary }]}>
-                  {status.foregroundLocation ? (
-                    <>
-                      Apple's privacy system does not display "Always" in the initial popup.{'\n\n'}
-                      To record 24/7 timeline & alerts, tap <Text style={{ fontWeight: '700' }}>"Open Settings & Select Always"</Text> below, tap <Text style={{ fontWeight: '700' }}>Location</Text>, and choose <Text style={{ fontWeight: '700' }}>"Always"</Text>.
-                    </>
-                  ) : (
-                    <>
-                      Apple's initial prompt only displays <Text style={{ fontWeight: '700' }}>"Allow While Using App"</Text>. Select that first, then set Location to <Text style={{ fontWeight: '700' }}>"Always"</Text> in Settings.
-                    </>
-                  )}
-                </Text>
-              </View>
-            </View>
-          )}
-
-          {/* Android Hint */}
-          {Platform.OS === 'android' && !status.backgroundLocation && (
-            <View style={[styles.androidHintBox, { backgroundColor: isDark ? '#1E293B' : '#F1F5F9' }]}>
-              <Feather name="info" size={14} color={colors.primary} />
-              <Text style={[styles.androidHintText, { color: colors.textSecondary }]}>
-                On Android, please choose <Text style={{ fontWeight: '700' }}>"Allow all the time"</Text> in the
-                system prompt or Settings.
+              <StatusPill
+                label={`${grantedCount}/4 Permissions Active`}
+                tone={grantedCount === 4 ? 'success' : 'primary'}
+              />
+              <Text style={[styles.title, { color: colors.textMain, marginTop: 10 }]}>
+                24/7 Family Protection
+              </Text>
+              <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
+                Enable location, notifications, and motion sensors for continuous safety alerts
+                and trip timelines.
               </Text>
             </View>
           )}
 
-          {/* Action Buttons */}
-          <View style={styles.actions}>
-            {status.allGranted || status.foregroundLocation ? (
-              <TouchableOpacity
-                style={[styles.primaryBtn, { backgroundColor: '#10B981' }]}
-                activeOpacity={0.85}
-                onPress={handleClose}
-              >
-                <Ionicons name="checkmark-circle" size={18} color="#FFFFFF" />
-                <Text style={styles.primaryBtnText}>
-                  {status.allGranted ? 'Protection Active' : 'Location Permission Granted — Done'}
-                </Text>
-              </TouchableOpacity>
-            ) : (
-              <TouchableOpacity
-                style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
-                activeOpacity={0.85}
+          <FeaturesContainer {...featuresProps}>
+            {permissionItems.map((item) => {
+              const isBusy = activeRequest === item.key;
+              return (
+                <TouchableOpacity
+                  key={item.key}
+                  activeOpacity={item.granted ? 1 : 0.78}
+                  disabled={item.granted || isBusy}
+                  onPress={() => handleSinglePermission(item.key)}
+                  style={[
+                    styles.featureItem,
+                    {
+                      backgroundColor: colors.surfaceSubtle,
+                      borderColor: item.granted ? colors.successSoft : colors.cardBorder,
+                    },
+                  ]}
+                >
+                  <View style={[styles.featureIconWrap, { backgroundColor: item.iconBg }]}>
+                    <Ionicons name={item.icon} size={19} color={item.iconColor} />
+                  </View>
+                  <View style={styles.featureTextWrap}>
+                    <View style={styles.titleBadgeRow}>
+                      <Text style={[styles.featureTitle, { color: colors.textMain }]}>
+                        {item.title}
+                      </Text>
+                      {item.badge && (
+                        <View
+                          style={[
+                            styles.badgePill,
+                            { backgroundColor: item.iconBg },
+                          ]}
+                        >
+                          <Text style={[styles.badgeText, { color: item.iconColor }]}>
+                            {item.badge}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                    <Text style={[styles.featureDesc, { color: colors.textMuted }]}>
+                      {item.desc}
+                    </Text>
+                  </View>
+                  {isBusy ? (
+                    <InlineButtonLoader size={16} color={colors.primary} />
+                  ) : item.granted ? (
+                    <Ionicons name="checkmark-circle" size={22} color={colors.success} />
+                  ) : (
+                    <View
+                      style={[
+                        styles.grantChip,
+                        {
+                          backgroundColor: colors.primaryLight,
+                          borderColor: colors.primaryBorder,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.grantChipText, { color: colors.primary }]}>
+                        {item.canAskAgain ? 'Allow' : 'Settings'}
+                      </Text>
+                    </View>
+                  )}
+                </TouchableOpacity>
+              );
+            })}
+          </FeaturesContainer>
+
+          {Platform.OS === 'android' && !status.backgroundLocation && (
+            <View
+              style={[
+                styles.hintBox,
+                {
+                  backgroundColor: colors.primaryLight,
+                  borderColor: colors.primaryBorder,
+                },
+              ]}
+            >
+              <Ionicons name="information-circle" size={18} color={colors.primary} />
+              <Text style={[styles.hintText, { color: colors.textSecondary }]}>
+                On Android 11+, select <Text style={{ fontWeight: '800' }}>"Allow all the time"</Text>{' '}
+                in Location Settings so arrival &amp; SOS alerts work when the app is closed.
+              </Text>
+            </View>
+          )}
+
+          {Platform.OS === 'ios' && !status.backgroundLocation && !status.isExpoGo && (
+            <View
+              style={[
+                styles.hintBox,
+                {
+                  backgroundColor: colors.primaryLight,
+                  borderColor: colors.primaryBorder,
+                },
+              ]}
+            >
+              <Ionicons name="information-circle" size={18} color={colors.primary} />
+              <Text style={[styles.hintText, { color: colors.textSecondary }]}>
+                In iOS Settings → Location, choose{' '}
+                <Text style={{ fontWeight: '800' }}>"Always"</Text> for 24/7 family protection.
+              </Text>
+            </View>
+          )}
+
+          <View style={styles.actionsWrap}>
+            {!status.allGranted ? (
+              <ActionButton
+                title={
+                  status.foregroundLocation && !status.backgroundLocation
+                    ? 'Enable Background Access'
+                    : 'Enable All Permissions'
+                }
+                icon="shield-checkmark"
                 onPress={handleRequestAll}
-                disabled={loading}
+                loading={loading}
+                style={{ width: '100%' }}
+              />
+            ) : (
+              <View
+                style={[
+                  styles.allGrantedBanner,
+                  { backgroundColor: colors.successSoft, borderColor: colors.success },
+                ]}
               >
-                {loading ? (
-                  <InlineButtonLoader size={18} label="Checking Permissions..." />
-                ) : (
-                  <>
-                    <Ionicons name="shield-checkmark" size={18} color="#FFFFFF" />
-                    <Text style={styles.primaryBtnText}>Grant Location Permission</Text>
-                  </>
-                )}
-              </TouchableOpacity>
+                <Ionicons name="checkmark-circle" size={20} color={colors.success} />
+                <Text style={[styles.allGrantedText, { color: colors.success }]}>
+                  All 24/7 Protection Permissions Active
+                </Text>
+              </View>
             )}
 
-            {!status.backgroundLocation && status.foregroundLocation && (
+            <View style={styles.secondaryRow}>
               <TouchableOpacity
-                style={[styles.secondaryBtn, { borderColor: colors.divider }]}
-                activeOpacity={0.8}
                 onPress={handleOpenSettings}
+                style={[styles.secondaryLinkBtn, { borderColor: colors.cardBorder }]}
+                activeOpacity={0.75}
               >
-                <Feather name="settings" size={16} color={colors.primary} />
-                <Text style={[styles.secondaryBtnText, { color: colors.primary }]}>
-                  Optional: Enable 24/7 "Always" in Settings
+                <Ionicons name="settings-outline" size={15} color={colors.textSecondary} />
+                <Text style={[styles.secondaryLinkText, { color: colors.textSecondary }]}>
+                  System Settings
                 </Text>
               </TouchableOpacity>
-            )}
 
-            {!isEmbedded && (
-              <TouchableOpacity style={styles.skipBtn} activeOpacity={0.7} onPress={handleClose}>
-                <Text style={[styles.skipBtnText, { color: colors.textMuted }]}>
-                  {status.allGranted ? 'Done' : 'Maybe Later'}
-                </Text>
-              </TouchableOpacity>
-            )}
+              {!isEmbedded && (
+                <TouchableOpacity
+                  onPress={handleClose}
+                  style={styles.laterBtn}
+                  activeOpacity={0.7}
+                >
+                  <Text style={[styles.laterText, { color: colors.textMuted }]}>
+                    {status.foregroundLocation ? 'Done' : 'Not Now'}
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
           </View>
-        </View>
+        </>
+      )}
+    </View>
   );
 
   if (isEmbedded) {
@@ -332,64 +456,53 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
   }
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={handleClose}>
-      <View style={styles.backdrop}>
-        {cardContent}
-      </View>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={handleClose}>
+      <View style={[styles.overlay, { backgroundColor: colors.overlay }]}>{cardContent}</View>
     </Modal>
   );
 };
 
 const styles = StyleSheet.create({
-  backdrop: {
+  overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.65)',
-    justifyContent: 'flex-end',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 18,
   },
   card: {
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    paddingHorizontal: 22,
-    paddingTop: 24,
-    paddingBottom: Platform.OS === 'ios' ? 36 : 24,
-    borderTopWidth: 1,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: -4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 12,
-    elevation: 10,
+    width: '100%',
+    maxWidth: 420,
+    borderRadius: 26,
+    padding: 22,
+    borderWidth: 1,
     maxHeight: '90%',
   },
-  iconCircle: {
+  headerBlock: {
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  heroIconWrap: {
     width: 60,
     height: 60,
-    borderRadius: 30,
-    backgroundColor: '#4F46E5',
+    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
-    alignSelf: 'center',
-    marginBottom: 16,
-    shadowColor: '#4F46E5',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
-    elevation: 4,
+    marginBottom: 12,
   },
   title: {
-    fontSize: 20,
+    fontSize: 21,
     fontWeight: '800',
     textAlign: 'center',
-    marginBottom: 8,
+    letterSpacing: -0.4,
   },
   subtitle: {
     fontSize: 13,
     textAlign: 'center',
-    lineHeight: 18,
-    marginBottom: 18,
-    paddingHorizontal: 10,
+    lineHeight: 19,
+    marginTop: 6,
   },
   featuresList: {
-    maxHeight: 250,
+    maxHeight: 290,
     marginBottom: 12,
   },
   featureItem: {
@@ -397,13 +510,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 12,
     borderRadius: 16,
-    marginBottom: 10,
+    borderWidth: 1,
+    marginBottom: 8,
     gap: 12,
   },
   featureIconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 38,
+    height: 38,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -413,109 +527,117 @@ const styles = StyleSheet.create({
   titleBadgeRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
     flexWrap: 'wrap',
+    gap: 6,
   },
   featureTitle: {
     fontSize: 14,
     fontWeight: '700',
   },
-  requiredBadge: {
-    backgroundColor: '#EEF2FF',
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: 6,
+  badgePill: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
   },
-  requiredBadgeText: {
-    fontSize: 9,
+  badgeText: {
+    fontSize: 10,
     fontWeight: '800',
-    color: '#4F46E5',
   },
   featureDesc: {
     fontSize: 12,
+    lineHeight: 16,
     marginTop: 2,
-    lineHeight: 16,
   },
-  statusDotPending: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: '#94A3B8',
+  grantChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+    borderWidth: 1,
   },
-  androidHintBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    padding: 10,
-    borderRadius: 12,
-    marginBottom: 14,
+  grantChipText: {
+    fontSize: 11,
+    fontWeight: '800',
   },
-  androidHintText: {
-    fontSize: 12,
-    flex: 1,
-    lineHeight: 16,
-  },
-  iosHintBox: {
+  hintBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: 10,
-    padding: 12,
+    gap: 8,
+    padding: 11,
     borderRadius: 14,
     borderWidth: 1,
     marginBottom: 14,
   },
-  hintContent: {
+  hintText: {
     flex: 1,
-  },
-  iosHintTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    marginBottom: 3,
-  },
-  iosHintText: {
     fontSize: 12,
     lineHeight: 17,
   },
-  actions: {
+  actionsWrap: {
     gap: 10,
   },
-  primaryBtn: {
+  allGrantedBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    paddingVertical: 14,
+    paddingVertical: 13,
     borderRadius: 16,
-    shadowColor: '#4F46E5',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.25,
-    shadowRadius: 6,
-    elevation: 3,
-  },
-  primaryBtnText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  secondaryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 12,
-    borderRadius: 14,
     borderWidth: 1,
   },
-  secondaryBtnText: {
+  allGrantedText: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  secondaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  secondaryLinkBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  secondaryLinkText: {
     fontSize: 13,
     fontWeight: '700',
   },
-  skipBtn: {
+  laterBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
     alignItems: 'center',
-    paddingVertical: 6,
+    justifyContent: 'center',
   },
-  skipBtnText: {
+  laterText: {
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: '700',
+  },
+  disclosureWrapper: {
+    alignItems: 'center',
+  },
+  disclosureBox: {
+    width: '100%',
+    padding: 16,
+    borderRadius: 18,
+    borderWidth: 1,
+    marginTop: 14,
+  },
+  disclosureText: {
+    fontSize: 13.5,
+    lineHeight: 20,
+  },
+  disclosureDivider: {
+    height: 1,
+    marginVertical: 12,
+  },
+  disclosureNote: {
+    fontSize: 12,
+    lineHeight: 17,
   },
 });

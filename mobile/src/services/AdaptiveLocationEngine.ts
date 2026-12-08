@@ -191,7 +191,7 @@ export class AdaptiveLocationEngine {
       this.circleId
     );
 
-    if (safetyEvent) {
+    if (safetyEvent && safetyEvent.type !== 'CRASH_DETECTED') {
       safetyService.syncSafetyEvent(safetyEvent).catch(() => {});
     }
     let targetProfile: TrackingProfile = 'stationary';

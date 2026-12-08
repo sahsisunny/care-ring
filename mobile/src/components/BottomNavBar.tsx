@@ -99,27 +99,26 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
                   activeOpacity={0.78}
                   onPress={() => onSelectTab(tab.id)}
                   style={styles.tabButton}
+                  accessibilityRole="tab"
+                  accessibilityLabel={tab.label}
+                  accessibilityState={{ selected: isActive }}
                 >
                   <View
                     style={[
                       styles.tabPill,
                       isActive && {
-                        backgroundColor: isDark
-                          ? 'rgba(99, 102, 241, 0.22)'
-                          : 'rgba(99, 102, 241, 0.12)',
-                        borderColor: isDark
-                          ? 'rgba(99, 102, 241, 0.35)'
-                          : 'rgba(99, 102, 241, 0.22)',
+                        backgroundColor: colors.primaryLight,
+                        borderColor: colors.primaryBorder,
                       },
                     ]}
                   >
-                    <Ionicons name={iconName} size={21} color={color} />
+                    <Ionicons name={iconName} size={20} color={color} />
                     <Text
                       style={[
                         styles.tabLabel,
                         {
                           color,
-                          fontWeight: isActive ? '700' : '500',
+                          fontWeight: isActive ? '700' : '600',
                         },
                       ]}
                       numberOfLines={1}
@@ -163,8 +162,8 @@ const styles = StyleSheet.create({
     elevation: 10,
   },
   glassDock: {
-    height: 64,
-    borderRadius: 32,
+    height: 62,
+    borderRadius: 28,
     overflow: 'hidden',
     borderWidth: 1,
     ...(Platform.OS === 'web'
@@ -179,7 +178,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-around',
-    paddingHorizontal: 6,
+    paddingHorizontal: 8,
   },
   tabButton: {
     flex: 1,
@@ -189,16 +188,16 @@ const styles = StyleSheet.create({
   tabPill: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 5,
-    paddingHorizontal: 12,
+    paddingVertical: 6,
+    paddingHorizontal: 14,
     borderRadius: 20,
     borderWidth: 1,
     borderColor: 'transparent',
-    gap: 3,
-    minWidth: 64,
+    gap: 2,
+    minWidth: 66,
   },
   tabLabel: {
-    fontSize: 10.5,
+    fontSize: 11,
     letterSpacing: -0.1,
   },
 });

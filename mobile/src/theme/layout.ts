@@ -48,27 +48,54 @@ export const Layout = {
   scrollBottomPadding: 120, // Accommodates floating BottomNavBar
 
   // Card & Surface Metrics
-  cardPadding: Spacing.card, // 14px
+  cardPadding: Spacing.base, // 16px
   cardGap: Spacing.md, // 12px
-  cardBorderRadius: BorderRadius.card, // 18px
+  cardBorderRadius: BorderRadius.cardLarge, // 20px
   cardLargeBorderRadius: BorderRadius.cardLarge, // 20px
   cardBorderWidth: 1,
   sheetBorderRadius: BorderRadius.sheet, // 28px
 
   // Component & Control Dimensions
-  iconCircleSize: 36,
-  iconCircleBorderRadius: 18,
-  heroIconCircleSize: 56,
-  heroIconCircleBorderRadius: 28,
-  buttonHeight: 48,
+  iconCircleSize: 38,
+  iconCircleBorderRadius: 12,
+  heroIconCircleSize: 54,
+  heroIconCircleBorderRadius: 18,
+  buttonHeight: 50,
   buttonBorderRadius: BorderRadius.button, // 14px
   buttonPaddingVertical: 13,
-  inputHeight: 48,
+  inputHeight: 50,
   inputBorderRadius: BorderRadius.input, // 14px
   pillPaddingHorizontal: Spacing.md, // 12px
   pillPaddingVertical: 6,
   pillBorderRadius: BorderRadius.pill, // 10px
   badgeBorderRadius: BorderRadius.xs, // 6px
+} as const;
+
+export const Shadows = {
+  card: Platform.select({
+    ios: {
+      shadowColor: '#0F172A',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.04,
+      shadowRadius: 8,
+    },
+    android: {
+      elevation: 1,
+    },
+    default: {},
+  }),
+  floating: Platform.select({
+    ios: {
+      shadowColor: '#0F172A',
+      shadowOffset: { width: 0, height: 8 },
+      shadowOpacity: 0.1,
+      shadowRadius: 20,
+    },
+    android: {
+      elevation: 6,
+    },
+    default: {},
+  }),
 } as const;
 
 export const Typography = {

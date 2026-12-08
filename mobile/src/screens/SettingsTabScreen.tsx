@@ -1073,7 +1073,7 @@ export const SettingsTabScreen: React.FC<SettingsTabScreenProps> = React.memo(({
           {
             paddingTop: headerPaddingTop,
             backgroundColor: colors.card,
-            borderBottomColor: colors.divider,
+            borderBottomColor: colors.cardBorder,
           },
         ]}
       >
@@ -1116,9 +1116,9 @@ export const SettingsTabScreen: React.FC<SettingsTabScreenProps> = React.memo(({
           <>
             {/* Profile Hero Card */}
             <TouchableOpacity
-              activeOpacity={0.8}
+              activeOpacity={0.82}
               onPress={() => navigateToView('profile')}
-              style={[styles.profileHeroCard, { backgroundColor: colors.tileBg, borderColor: colors.tileBorder }, webGlassTile]}
+              style={[styles.profileHeroCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }, webGlassTile]}
             >
               <Avatar name={currentUserName} avatarUrl={currentUserAvatar} size={56} />
               <View style={{ flex: 1 }}>
@@ -1127,11 +1127,11 @@ export const SettingsTabScreen: React.FC<SettingsTabScreenProps> = React.memo(({
                   {currentUserEmail || 'No email attached'}
                 </Text>
                 <View style={styles.memberTag}>
-                  <Ionicons name="shield-checkmark" size={11} color="#10B981" />
-                  <Text style={styles.memberTagText}>PLATINUM ACTIVE</Text>
+                  <Ionicons name="shield-checkmark" size={11} color={colors.success} />
+                  <Text style={[styles.memberTagText, { color: colors.success }]}>ENTERPRISE PROTECTION</Text>
                 </View>
               </View>
-              <View style={[styles.editProfilePill, { backgroundColor: isDark ? 'rgba(79, 70, 229, 0.25)' : '#F5F3FF' }]}>
+              <View style={[styles.editProfilePill, { backgroundColor: colors.primaryLight }]}>
                 <Text style={[styles.editProfilePillText, { color: colors.primary }]}>Edit</Text>
                 <Ionicons name="chevron-forward" size={14} color={colors.primary} />
               </View>
@@ -1145,8 +1145,8 @@ export const SettingsTabScreen: React.FC<SettingsTabScreenProps> = React.memo(({
                 activeOpacity={0.7}
                 onPress={() => navigateToView('circle')}
               >
-                <View style={[styles.menuIconCircle, { backgroundColor: isDark ? 'rgba(124, 58, 237, 0.25)' : '#EDE9FE' }]}>
-                  <Ionicons name="people" size={18} color="#7C3AED" />
+                <View style={[styles.menuIconCircle, { backgroundColor: colors.primaryLight }]}>
+                  <Ionicons name="people" size={18} color={colors.primary} />
                 </View>
                 <View style={styles.menuTextWrap}>
                   <Text style={[styles.menuTitle, { color: colors.textMain }]}>Your Circles</Text>
@@ -1162,7 +1162,7 @@ export const SettingsTabScreen: React.FC<SettingsTabScreenProps> = React.memo(({
                 activeOpacity={0.7}
                 onPress={() => navigateToView('circle_settings')}
               >
-                <View style={[styles.menuIconCircle, { backgroundColor: isDark ? 'rgba(99, 102, 241, 0.25)' : '#EEF2FF' }]}>
+                <View style={[styles.menuIconCircle, { backgroundColor: colors.primaryLight }]}>
                   <Ionicons name="settings-sharp" size={18} color={colors.primary} />
                 </View>
                 <View style={styles.menuTextWrap}>
@@ -1177,8 +1177,8 @@ export const SettingsTabScreen: React.FC<SettingsTabScreenProps> = React.memo(({
                 activeOpacity={0.7}
                 onPress={() => navigateToView('account')}
               >
-                <View style={[styles.menuIconCircle, { backgroundColor: isDark ? 'rgba(59, 130, 246, 0.25)' : '#EFF6FF' }]}>
-                  <Ionicons name="shield-checkmark-outline" size={18} color="#2563EB" />
+                <View style={[styles.menuIconCircle, { backgroundColor: colors.primaryLight }]}>
+                  <Ionicons name="shield-checkmark-outline" size={18} color={colors.primary} />
                 </View>
                 <View style={styles.menuTextWrap}>
                   <Text style={[styles.menuTitle, { color: colors.textMain }]}>Account & Security</Text>
@@ -1196,8 +1196,8 @@ export const SettingsTabScreen: React.FC<SettingsTabScreenProps> = React.memo(({
                 activeOpacity={0.7}
                 onPress={() => navigateToView('features')}
               >
-                <View style={[styles.menuIconCircle, { backgroundColor: isDark ? 'rgba(5, 150, 105, 0.25)' : '#ECFDF5' }]}>
-                  <Ionicons name="sparkles" size={18} color="#059669" />
+                <View style={[styles.menuIconCircle, { backgroundColor: colors.primaryLight }]}>
+                  <Ionicons name="sparkles" size={18} color={colors.primary} />
                 </View>
                 <View style={styles.menuTextWrap}>
                   <Text style={[styles.menuTitle, { color: colors.textMain }]}>All Features Directory</Text>
@@ -1218,8 +1218,8 @@ export const SettingsTabScreen: React.FC<SettingsTabScreenProps> = React.memo(({
                 activeOpacity={0.7}
                 onPress={() => navigateToView('permissions')}
               >
-                <View style={[styles.menuIconCircle, { backgroundColor: isDark ? 'rgba(79, 70, 229, 0.25)' : '#EEF2FF' }]}>
-                  <Ionicons name="shield-checkmark" size={18} color="#4F46E5" />
+                <View style={[styles.menuIconCircle, { backgroundColor: colors.primaryLight }]}>
+                  <Ionicons name="shield-checkmark" size={18} color={colors.primary} />
                 </View>
                 <View style={styles.menuTextWrap}>
                   <Text style={[styles.menuTitle, { color: colors.textMain }]}>Background Tracking & Timeline</Text>
@@ -1232,13 +1232,13 @@ export const SettingsTabScreen: React.FC<SettingsTabScreenProps> = React.memo(({
                 <View
                   style={[
                     styles.badgeStatus,
-                    { backgroundColor: isTrackingEnabled ? '#ECFDF5' : '#FEF3C7' },
+                    { backgroundColor: isTrackingEnabled ? colors.successSoft : colors.warningSoft },
                   ]}
                 >
                   <Text
                     style={[
                       styles.badgeStatusText,
-                      { color: isTrackingEnabled ? '#059669' : '#D97706' },
+                      { color: isTrackingEnabled ? colors.success : colors.warning },
                     ]}
                   >
                     {isTrackingEnabled ? 'ACTIVE' : 'SETUP'}
@@ -1256,8 +1256,8 @@ export const SettingsTabScreen: React.FC<SettingsTabScreenProps> = React.memo(({
                 activeOpacity={0.7}
                 onPress={() => navigateToView('notifications')}
               >
-                <View style={[styles.menuIconCircle, { backgroundColor: isDark ? 'rgba(239, 68, 68, 0.22)' : '#FEF2F2' }]}>
-                  <Ionicons name="notifications" size={18} color="#DC2626" />
+                <View style={[styles.menuIconCircle, { backgroundColor: colors.primaryLight }]}>
+                  <Ionicons name="notifications" size={18} color={colors.primary} />
                 </View>
                 <View style={styles.menuTextWrap}>
                   <Text style={[styles.menuTitle, { color: colors.textMain }]}>Push Notifications & Alerts</Text>
@@ -1275,8 +1275,8 @@ export const SettingsTabScreen: React.FC<SettingsTabScreenProps> = React.memo(({
                 activeOpacity={0.7}
                 onPress={() => navigateToView('distance_mode')}
               >
-                <View style={[styles.menuIconCircle, { backgroundColor: isDark ? 'rgba(16, 185, 129, 0.25)' : '#ECFDF5' }]}>
-                  <Ionicons name="navigate-circle-outline" size={20} color="#10B981" />
+                <View style={[styles.menuIconCircle, { backgroundColor: colors.primaryLight }]}>
+                  <Ionicons name="navigate-circle-outline" size={20} color={colors.primary} />
                 </View>
                 <View style={styles.menuTextWrap}>
                   <Text style={[styles.menuTitle, { color: colors.textMain }]}>Distance & Travel Mode</Text>
@@ -1284,8 +1284,8 @@ export const SettingsTabScreen: React.FC<SettingsTabScreenProps> = React.memo(({
                     {TRANSPORT_MODES[distancePrefs.mode]?.name} • {distancePrefs.unit === 'imperial' ? 'Imperial (mi)' : 'Metric (km)'}
                   </Text>
                 </View>
-                <View style={[styles.themePreviewChip, { backgroundColor: isDark ? 'rgba(16, 185, 129, 0.15)' : '#D1FAE5' }]}>
-                  <Text style={[styles.themePreviewChipText, { color: '#059669' }]}>
+                <View style={[styles.themePreviewChip, { backgroundColor: colors.primaryLight }]}>
+                  <Text style={[styles.themePreviewChipText, { color: colors.primary }]}>
                     {TRANSPORT_MODES[distancePrefs.mode]?.emoji} {TRANSPORT_MODES[distancePrefs.mode]?.shortName}
                   </Text>
                 </View>
@@ -1299,8 +1299,8 @@ export const SettingsTabScreen: React.FC<SettingsTabScreenProps> = React.memo(({
                 activeOpacity={0.7}
                 onPress={() => navigateToView('offline_cache')}
               >
-                <View style={[styles.menuIconCircle, { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#F1F5F9' }]}>
-                  <Feather name="database" size={17} color={isDark ? '#94A3B8' : '#475569'} />
+                <View style={[styles.menuIconCircle, { backgroundColor: colors.surfaceSubtle }]}>
+                  <Feather name="database" size={17} color={colors.textSecondary} />
                 </View>
                 <View style={styles.menuTextWrap}>
                   <Text style={[styles.menuTitle, { color: colors.textMain }]}>Offline Raster Tiles</Text>
@@ -1320,8 +1320,8 @@ export const SettingsTabScreen: React.FC<SettingsTabScreenProps> = React.memo(({
                 activeOpacity={0.7}
                 onPress={() => navigateToView('theme')}
               >
-                <View style={[styles.menuIconCircle, { backgroundColor: isDark ? 'rgba(147, 51, 234, 0.25)' : '#F3E8FF' }]}>
-                  <Ionicons name="color-palette-outline" size={18} color="#9333EA" />
+                <View style={[styles.menuIconCircle, { backgroundColor: colors.primaryLight }]}>
+                  <Ionicons name="color-palette-outline" size={18} color={colors.primary} />
                 </View>
                 <View style={styles.menuTextWrap}>
                   <Text style={[styles.menuTitle, { color: colors.textMain }]}>Theme</Text>
@@ -1329,11 +1329,11 @@ export const SettingsTabScreen: React.FC<SettingsTabScreenProps> = React.memo(({
                     {selectedThemeId === 'system'
                       ? 'System Default (Auto Sync)'
                       : selectedThemeId === 'dark' || selectedThemeId === 'dark-glass'
-                      ? 'Dark Mode (Flat UI)'
-                      : 'Light Mode (Flat UI)'}
+                      ? 'Obsidian Dark'
+                      : 'Pearl Light'}
                   </Text>
                 </View>
-                <View style={[styles.themePreviewChip, { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#F1F5F9' }]}>
+                <View style={[styles.themePreviewChip, { backgroundColor: colors.primaryLight }]}>
                   <Text style={[styles.themePreviewChipText, { color: colors.primary }]}>
                     {selectedThemeId === 'system' ? 'Auto' : selectedThemeId === 'dark' ? 'Dark' : 'Light'}
                   </Text>
@@ -1350,8 +1350,8 @@ export const SettingsTabScreen: React.FC<SettingsTabScreenProps> = React.memo(({
                 activeOpacity={0.7}
                 onPress={() => navigateToView('server')}
               >
-                <View style={[styles.menuIconCircle, { backgroundColor: isDark ? 'rgba(56, 189, 248, 0.2)' : '#F0F9FF' }]}>
-                  <Ionicons name="server-outline" size={18} color="#0284C7" />
+                <View style={[styles.menuIconCircle, { backgroundColor: colors.surfaceSubtle }]}>
+                  <Ionicons name="server-outline" size={18} color={colors.textSecondary} />
                 </View>
                 <View style={styles.menuTextWrap}>
                   <Text style={[styles.menuTitle, { color: colors.textMain }]}>Backend Server</Text>
@@ -1366,15 +1366,15 @@ export const SettingsTabScreen: React.FC<SettingsTabScreenProps> = React.memo(({
                     styles.themePreviewChip,
                     {
                       backgroundColor: serverConfigService.isCustomServer()
-                        ? 'rgba(168, 85, 247, 0.15)'
-                        : 'rgba(16, 185, 129, 0.15)',
+                        ? colors.primaryLight
+                        : colors.successSoft,
                     },
                   ]}
                 >
                   <Text
                     style={[
                       styles.themePreviewChipText,
-                      { color: serverConfigService.isCustomServer() ? '#A855F7' : '#10B981' },
+                      { color: serverConfigService.isCustomServer() ? colors.primary : colors.success },
                     ]}
                   >
                     {serverConfigService.isCustomServer() ? 'Custom' : 'Cloud'}
@@ -1389,8 +1389,8 @@ export const SettingsTabScreen: React.FC<SettingsTabScreenProps> = React.memo(({
             <View style={[styles.menuCard, { backgroundColor: colors.tileBg, borderColor: colors.tileBorder }, webGlassTile]}>
               {/* Row 1: Developer Mode Toggle */}
               <View style={[styles.menuRow, { borderBottomColor: colors.divider }]}>
-                <View style={[styles.menuIconCircle, { backgroundColor: isDark ? 'rgba(245, 158, 11, 0.25)' : '#FEF3C7' }]}>
-                  <Ionicons name="code-slash" size={18} color="#D97706" />
+                <View style={[styles.menuIconCircle, { backgroundColor: colors.surfaceSubtle }]}>
+                  <Ionicons name="code-slash" size={18} color={colors.textSecondary} />
                 </View>
                 <View style={styles.menuTextWrap}>
                   <Text style={[styles.menuTitle, { color: colors.textMain }]}>Developer Mode</Text>
@@ -1426,7 +1426,7 @@ export const SettingsTabScreen: React.FC<SettingsTabScreenProps> = React.memo(({
                   navigateToView('safety_debug');
                 }}
               >
-                <View style={[styles.menuIconCircle, { backgroundColor: isDark ? 'rgba(99, 102, 241, 0.25)' : '#EEF2FF' }]}>
+                <View style={[styles.menuIconCircle, { backgroundColor: colors.primaryLight }]}>
                   <Ionicons name="construct-outline" size={18} color={colors.primary} />
                 </View>
                 <View style={styles.menuTextWrap}>
@@ -1507,8 +1507,8 @@ export const SettingsTabScreen: React.FC<SettingsTabScreenProps> = React.memo(({
                 activeOpacity={0.7}
                 onPress={() => navigateToView('about')}
               >
-                <View style={[styles.menuIconCircle, { backgroundColor: isDark ? 'rgba(124, 58, 237, 0.25)' : '#F5F3FF' }]}>
-                  <Ionicons name="information-circle-outline" size={19} color="#7C3AED" />
+                <View style={[styles.menuIconCircle, { backgroundColor: colors.surfaceSubtle }]}>
+                  <Ionicons name="information-circle-outline" size={19} color={colors.textSecondary} />
                 </View>
                 <View style={styles.menuTextWrap}>
                   <Text style={[styles.menuTitle, { color: colors.textMain }]}>About Us</Text>
@@ -1522,11 +1522,11 @@ export const SettingsTabScreen: React.FC<SettingsTabScreenProps> = React.memo(({
                 activeOpacity={0.7}
                 onPress={() => navigateToView('terms')}
               >
-                <View style={[styles.menuIconCircle, { backgroundColor: isDark ? 'rgba(124, 58, 237, 0.25)' : '#F5F3FF' }]}>
-                  <Ionicons name="document-text-outline" size={18} color="#7C3AED" />
+                <View style={[styles.menuIconCircle, { backgroundColor: colors.surfaceSubtle }]}>
+                  <Ionicons name="document-text-outline" size={18} color={colors.textSecondary} />
                 </View>
                 <View style={styles.menuTextWrap}>
-                  <Text style={[styles.menuTitle, { color: colors.textMain }]}>Terms & Conditions</Text>
+                  <Text style={[styles.menuTitle, { color: colors.textMain }]}>Terms &amp; Conditions</Text>
                   <Text style={[styles.menuSub, { color: colors.textMuted }]}>Terms of service and safety disclaimers</Text>
                 </View>
                 <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
@@ -1537,8 +1537,8 @@ export const SettingsTabScreen: React.FC<SettingsTabScreenProps> = React.memo(({
                 activeOpacity={0.7}
                 onPress={() => navigateToView('privacy')}
               >
-                <View style={[styles.menuIconCircle, { backgroundColor: isDark ? 'rgba(124, 58, 237, 0.25)' : '#F5F3FF' }]}>
-                  <Ionicons name="shield-outline" size={18} color="#7C3AED" />
+                <View style={[styles.menuIconCircle, { backgroundColor: colors.surfaceSubtle }]}>
+                  <Ionicons name="shield-outline" size={18} color={colors.textSecondary} />
                 </View>
                 <View style={styles.menuTextWrap}>
                   <Text style={[styles.menuTitle, { color: colors.textMain }]}>Privacy Policy</Text>
@@ -1552,15 +1552,15 @@ export const SettingsTabScreen: React.FC<SettingsTabScreenProps> = React.memo(({
                 activeOpacity={0.7}
                 onPress={() => Linking.openURL(LANDING_PAGE_URL)}
               >
-                <View style={[styles.menuIconCircle, { backgroundColor: isDark ? 'rgba(16, 185, 129, 0.25)' : '#ECFDF5' }]}>
-                  <Ionicons name="globe-outline" size={18} color="#059669" />
+                <View style={[styles.menuIconCircle, { backgroundColor: colors.primaryLight }]}>
+                  <Ionicons name="globe-outline" size={18} color={colors.primary} />
                 </View>
                 <View style={styles.menuTextWrap}>
                   <Text style={[styles.menuTitle, { color: colors.textMain }]}>Official Website</Text>
                   <Text style={[styles.menuSub, { color: colors.textMuted }]}>care-ring.netlify.app</Text>
                 </View>
-                <View style={[styles.themePreviewChip, { backgroundColor: isDark ? 'rgba(16, 185, 129, 0.15)' : '#D1FAE5' }]}>
-                  <Text style={[styles.themePreviewChipText, { color: '#059669' }]}>Web</Text>
+                <View style={[styles.themePreviewChip, { backgroundColor: colors.primaryLight }]}>
+                  <Text style={[styles.themePreviewChipText, { color: colors.primary }]}>Web</Text>
                 </View>
                 <Feather name="external-link" size={16} color={colors.textMuted} />
               </TouchableOpacity>
@@ -2960,7 +2960,7 @@ export const SettingsTabScreen: React.FC<SettingsTabScreenProps> = React.memo(({
                   <Text style={[styles.aboutInfoLabel, { color: colors.textMuted }]}>Software Update</Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 3, flexWrap: 'wrap', gap: 6 }}>
                     <Text style={[styles.aboutInfoValue, { color: colors.textMain }]}>
-                      v{Constants.expoConfig?.version || '1.0.4'} (Build {Constants.expoConfig?.android?.versionCode || 8})
+                      v{Constants.expoConfig?.version || '1.0.5'} (Build {Constants.expoConfig?.android?.versionCode || 9})
                     </Text>
                     {isUpdateAvailable ? (
                       <View style={{ backgroundColor: isDark ? 'rgba(56, 189, 248, 0.2)' : '#E0F2FE', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 }}>
@@ -2992,11 +2992,11 @@ export const SettingsTabScreen: React.FC<SettingsTabScreenProps> = React.memo(({
 
               <View style={[styles.aboutInfoRow, { borderBottomColor: colors.divider }]}>
                 <Text style={[styles.aboutInfoLabel, { color: colors.textMuted }]}>Release Version</Text>
-                <Text style={[styles.aboutInfoValue, { color: colors.textMain }]}>{Constants.expoConfig?.version || '1.0.4'}</Text>
+                <Text style={[styles.aboutInfoValue, { color: colors.textMain }]}>{Constants.expoConfig?.version || '1.0.5'}</Text>
               </View>
               <View style={[styles.aboutInfoRow, { borderBottomColor: colors.divider }]}>
                 <Text style={[styles.aboutInfoLabel, { color: colors.textMuted }]}>Internal Build Number</Text>
-                <Text style={[styles.aboutInfoValue, { color: colors.textMain }]}>{Constants.expoConfig?.android?.versionCode || 8}</Text>
+                <Text style={[styles.aboutInfoValue, { color: colors.textMain }]}>{Constants.expoConfig?.android?.versionCode || 9}</Text>
               </View>
               <View style={[styles.aboutInfoRow, { borderBottomColor: colors.divider }]}>
                 <Text style={[styles.aboutInfoLabel, { color: colors.textMuted }]}>Client Framework</Text>

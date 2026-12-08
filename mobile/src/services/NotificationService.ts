@@ -104,30 +104,47 @@ class NotificationService {
           }),
         });
 
-        // Setup notification channels on Android
+        // Setup production-grade Android notification channels (Android 8+ O+)
         if (Platform.OS === 'android') {
-          await SafeNotifications.setNotificationChannelAsync('safety_alerts', {
-            name: 'Safety & Driving Alerts',
+          await SafeNotifications.setNotificationChannelAsync('emergency_sos', {
+            name: 'Emergency SOS & Crash Alerts',
+            description: 'Critical life-safety SOS broadcasts and crash detection countdowns',
             importance: 5, // MAX
-            vibrationPattern: [0, 250, 250, 250],
-            lightColor: '#4F46E5',
-            sound: 'default',
+            vibrationPattern: [0, 500, 200, 500, 200, 500],
+            lightColor: '#E11D48',
+            bypassDnd: true,
+            lockscreenVisibility: 1, // PUBLIC
+          });
+
+          await SafeNotifications.setNotificationChannelAsync('safety_alerts', {
+            name: 'Driving & Safety Alerts',
+            description: 'Speeding, hard braking, and driving safety notifications',
+            importance: 4, // HIGH
+            vibrationPattern: [0, 250, 150, 250],
+            lightColor: '#2563EB',
+          });
+
+          await SafeNotifications.setNotificationChannelAsync('geofence_places', {
+            name: 'Place Arrival & Departure Alerts',
+            description: 'Alerts when circle members arrive at or leave saved places',
+            importance: 4, // HIGH
+            vibrationPattern: [0, 200, 100, 200],
+            lightColor: '#10B981',
           });
 
           await SafeNotifications.setNotificationChannelAsync('chat_messages', {
-            name: 'Family Chat Messages',
+            name: 'Family & Direct Chat',
+            description: 'Messages and quick check-ins from your family circle',
             importance: 4, // HIGH
-            vibrationPattern: [0, 150, 150],
-            lightColor: '#4F46E5',
-            sound: 'default',
+            vibrationPattern: [0, 150, 100],
+            lightColor: '#2563EB',
           });
 
-          await SafeNotifications.setNotificationChannelAsync('emergency_sos', {
-            name: 'Emergency SOS Broadcasts',
-            importance: 5, // MAX
-            vibrationPattern: [0, 500, 200, 500, 200, 500],
-            lightColor: '#EF4444',
-            sound: 'siren',
+          await SafeNotifications.setNotificationChannelAsync('battery_alerts', {
+            name: 'Low Battery Warnings',
+            description: 'Alerts when a circle member phone battery drops below 20%',
+            importance: 3, // DEFAULT
+            lightColor: '#F59E0B',
           });
         }
       }
@@ -232,18 +249,17 @@ class NotificationService {
       if (Platform.OS !== 'web' && !SafeNotifications.isExpoGo) {
         try {
           let channelId = 'safety_alerts';
-          let soundConfig: any = this.preferences.soundEnabled;
           if (notification.type === 'chat') channelId = 'chat_messages';
-          if (notification.type === 'sos') {
-            channelId = 'emergency_sos';
-            soundConfig = this.preferences.soundEnabled ? 'siren' : false;
-          }
+          else if (notification.type === 'geofence') channelId = 'geofence_places';
+          else if (notification.type === 'battery') channelId = 'battery_alerts';
+          else if (notification.type === 'sos') channelId = 'emergency_sos';
 
           await SafeNotifications.scheduleNotificationAsync({
             content: {
               title: notification.title,
               body: notification.message,
-              sound: this.preferences.soundEnabled ? soundConfig : false,
+              sound: this.preferences.soundEnabled,
+              priority: notification.type === 'sos' ? 'max' : 'high',
               ...(Platform.OS === 'android' ? { channelId } : {}),
               data: {
                 id: notification.id,

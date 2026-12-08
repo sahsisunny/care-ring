@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -17,6 +17,8 @@ import { useTheme } from '../theme/ThemeContext';
 import { PlaceCardSkeleton } from '../components/common/Skeleton';
 import { MemberData } from '../models/Member';
 import { sirenService } from '../services/SirenService';
+import { safetyService } from '../services/SafetyService';
+import { safetyDetectionEngine } from '../safety';
 
 export interface SafetyTabScreenProps {
   places?: any[];
@@ -62,12 +64,23 @@ export const SafetyTabScreen: React.FC<SafetyTabScreenProps> = React.memo(({
   const webGlassCard = getWebGlassCardStyle(isDark, isGlass);
 
   const [silentSOS, setSilentSOS] = useState(false);
+  const [crashDetectionEnabled, setCrashDetectionEnabled] = useState(true);
   const [isTestingSiren, setIsTestingSiren] = useState(false);
+  const sirenTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     AsyncStorage.getItem('care_ring_silent_sos').then((val) => {
       if (val !== null) setSilentSOS(val === 'true');
     });
+    safetyService.isCrashDetectionEnabled().then((enabled) => {
+      setCrashDetectionEnabled(enabled);
+      safetyDetectionEngine.setCrashDetectionEnabled(enabled);
+    });
+    return () => {
+      if (sirenTimeoutRef.current) {
+        clearTimeout(sirenTimeoutRef.current);
+      }
+    };
   }, []);
 
   const handleToggleSilentSOS = (val: boolean) => {
@@ -75,7 +88,17 @@ export const SafetyTabScreen: React.FC<SafetyTabScreenProps> = React.memo(({
     AsyncStorage.setItem('care_ring_silent_sos', val ? 'true' : 'false');
   };
 
+  const handleToggleCrashDetection = (val: boolean) => {
+    setCrashDetectionEnabled(val);
+    safetyDetectionEngine.setCrashDetectionEnabled(val);
+    safetyService.setCrashDetectionEnabled(val);
+  };
+
   const handleToggleTestSiren = async () => {
+    if (sirenTimeoutRef.current) {
+      clearTimeout(sirenTimeoutRef.current);
+      sirenTimeoutRef.current = null;
+    }
     if (isTestingSiren) {
       await sirenService.stopSiren();
       setIsTestingSiren(false);
@@ -83,9 +106,10 @@ export const SafetyTabScreen: React.FC<SafetyTabScreenProps> = React.memo(({
       setIsTestingSiren(true);
       await sirenService.playSiren();
       // Auto stop after 3.5 seconds
-      setTimeout(async () => {
+      sirenTimeoutRef.current = setTimeout(async () => {
         await sirenService.stopSiren();
         setIsTestingSiren(false);
+        sirenTimeoutRef.current = null;
       }, 3500);
     }
   };
@@ -99,14 +123,37 @@ export const SafetyTabScreen: React.FC<SafetyTabScreenProps> = React.memo(({
           {
             paddingTop: headerPaddingTop,
             backgroundColor: colors.card,
-            borderBottomColor: colors.divider,
+            borderBottomColor: colors.cardBorder,
           },
         ]}
       >
         <View style={styles.headerTitleWrap}>
           <Text style={[styles.headerTitle, { color: colors.textMain }]}>Safety Center</Text>
           <Text style={[styles.headerSubtitle, { color: colors.textMuted }]}>
-            Emergency assistance, saved places & circle protection
+            Emergency dispatch, geofenced places &amp; crash protection
+          </Text>
+        </View>
+        <View
+          style={[
+            styles.liveStatusChip,
+            {
+              backgroundColor: crashDetectionEnabled ? colors.successSoft : colors.warningSoft,
+            },
+          ]}
+        >
+          <View
+            style={[
+              styles.liveStatusDot,
+              { backgroundColor: crashDetectionEnabled ? colors.success : colors.warning },
+            ]}
+          />
+          <Text
+            style={[
+              styles.liveStatusText,
+              { color: crashDetectionEnabled ? colors.success : colors.warning },
+            ]}
+          >
+            {crashDetectionEnabled ? 'Protected' : 'Paused'}
           </Text>
         </View>
       </View>
@@ -120,27 +167,39 @@ export const SafetyTabScreen: React.FC<SafetyTabScreenProps> = React.memo(({
       >
         {/* Emergency SOS Hero Card */}
         <TouchableOpacity
-          activeOpacity={0.85}
+          activeOpacity={0.86}
           onPress={onTriggerSOS}
-          style={[styles.heroCard, { backgroundColor: colors.tileBg, borderColor: isDark ? 'rgba(239, 68, 68, 0.4)' : '#FCA5A5' }, webGlassTile]}
+          style={[
+            styles.heroCard,
+            {
+              backgroundColor: colors.card,
+              borderColor: isDark ? 'rgba(225, 29, 72, 0.45)' : colors.sosBorder,
+            },
+            webGlassTile,
+          ]}
         >
-          <View style={[styles.heroIconCircle, { backgroundColor: isDark ? 'rgba(239, 68, 68, 0.2)' : '#FEE2E2', borderColor: '#EF4444' }]}>
-            <Ionicons name="alert-circle" size={28} color="#EF4444" />
+          <View
+            style={[
+              styles.heroIconCircle,
+              { backgroundColor: colors.dangerSoft, borderColor: colors.sos },
+            ]}
+          >
+            <Ionicons name="alert-circle" size={28} color={colors.sos} />
           </View>
           <View style={{ flex: 1 }}>
             <Text style={[styles.heroCardTitle, { color: colors.textMain }]} numberOfLines={1}>
-              Trigger Emergency SOS
+              Emergency SOS
             </Text>
             <Text style={[styles.heroCardSubtitle, { color: colors.textMuted }]} numberOfLines={1}>
-              Broadcast live GPS coordinates & sirens to circle
+              Broadcast live GPS &amp; alert your circle
             </Text>
             <View style={styles.statusTag}>
-              <Ionicons name="radio" size={11} color="#EF4444" />
-              <Text style={[styles.statusTagText, { color: '#EF4444' }]}>INSTANT DISPATCH READY</Text>
+              <Ionicons name="radio" size={11} color={colors.sos} />
+              <Text style={[styles.statusTagText, { color: colors.sos }]}>INSTANT DISPATCH READY</Text>
             </View>
           </View>
-          <View style={[styles.heroActionPill, { backgroundColor: '#EF4444' }]}>
-            <Text style={[styles.heroActionPillText, { color: '#FFFFFF' }]}>Trigger</Text>
+          <View style={[styles.heroActionPill, { backgroundColor: colors.sos }]}>
+            <Text style={[styles.heroActionPillText, { color: '#FFFFFF' }]}>SOS</Text>
             <Ionicons name="chevron-forward" size={14} color="#FFFFFF" />
           </View>
         </TouchableOpacity>
@@ -258,21 +317,33 @@ export const SafetyTabScreen: React.FC<SafetyTabScreenProps> = React.memo(({
         <View style={[styles.menuCard, { backgroundColor: colors.tileBg, borderColor: colors.tileBorder }, webGlassTile]}>
           <View style={[styles.menuRow, { borderBottomColor: colors.divider }]}>
             <View style={[styles.menuIconCircle, { backgroundColor: isDark ? 'rgba(239, 68, 68, 0.2)' : '#FEE2E2' }]}>
-              <Ionicons name="shield-checkmark" size={18} color="#EF4444" />
+              <Ionicons name="shield-checkmark" size={18} color={crashDetectionEnabled ? '#EF4444' : colors.textMuted} />
             </View>
             <View style={styles.menuTextWrap}>
-              <Text style={[styles.menuTitle, { color: colors.textMain }]}>Crash Detection (Beta - v1.1)</Text>
+              <Text style={[styles.menuTitle, { color: colors.textMain }]}>Automatic Crash Detection</Text>
               <Text style={[styles.menuSub, { color: colors.textMuted }]}>
-                Autonomous inertial impact & high-G deceleration monitoring
+                Detects ≥3.5G vehicular impacts + standstill with a 20s cancelable SOS countdown
               </Text>
             </View>
-            <View style={styles.badgeStatus}>
-              <Text style={styles.badgeStatusText}>ACTIVE</Text>
-            </View>
+            <Switch
+              accessibilityLabel="Toggle automatic crash detection"
+              value={crashDetectionEnabled}
+              onValueChange={handleToggleCrashDetection}
+              trackColor={{ true: '#EF4444', false: isDark ? '#334155' : '#CBD5E1' }}
+            />
           </View>
           <View style={styles.crashStatusRow}>
-            <View style={styles.statusDotLive} />
-            <Text style={styles.statusText}>Continuous 24/7 background telemetry active</Text>
+            <View
+              style={[
+                styles.statusDotLive,
+                { backgroundColor: crashDetectionEnabled ? '#10B981' : '#F59E0B' },
+              ]}
+            />
+            <Text style={[styles.statusText, { color: crashDetectionEnabled ? '#059669' : '#D97706' }]}>
+              {crashDetectionEnabled
+                ? 'Active · Multi-sensor impact & speed monitoring ready'
+                : 'Paused · Enable to protect your drives automatically'}
+            </Text>
           </View>
         </View>
 
@@ -436,20 +507,37 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 20,
-    paddingBottom: 14,
-    borderBottomWidth: 1,
+    paddingBottom: 16,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   headerTitleWrap: {
     flex: 1,
   },
+  liveStatusChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  liveStatusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+  },
+  liveStatusText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
   headerTitle: {
-    fontSize: 22,
+    fontSize: 24,
     fontWeight: '800',
-    letterSpacing: -0.3,
+    letterSpacing: -0.5,
   },
   headerSubtitle: {
-    fontSize: 12,
-    marginTop: 2,
+    fontSize: 13,
+    marginTop: 3,
   },
   headerRightActions: {
     flexDirection: 'row',
@@ -528,27 +616,28 @@ const styles = StyleSheet.create({
   heroCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 20,
-    padding: 14,
+    borderRadius: 22,
+    padding: 16,
     borderWidth: 1,
-    gap: 12,
-    marginBottom: 16,
+    gap: 14,
+    marginBottom: 20,
     overflow: 'hidden',
   },
   heroIconCircle: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    borderWidth: 2,
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+    borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
   },
   heroCardTitle: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '800',
+    letterSpacing: -0.2,
   },
   heroCardSubtitle: {
-    fontSize: 12,
+    fontSize: 12.5,
     marginTop: 2,
   },
   statusTag: {
@@ -605,23 +694,23 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   menuCard: {
-    borderRadius: 18,
+    borderRadius: 20,
     borderWidth: 1,
     overflow: 'hidden',
-    marginBottom: 14,
+    marginBottom: 16,
   },
   menuRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 13,
-    borderBottomWidth: 1,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 12,
   },
   menuIconCircle: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 38,
+    height: 38,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -629,11 +718,13 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   menuTitle: {
-    fontSize: 14,
+    fontSize: 14.5,
     fontWeight: '700',
+    letterSpacing: -0.1,
   },
   menuSub: {
-    fontSize: 11,
+    fontSize: 12,
+    lineHeight: 16,
     marginTop: 2,
   },
   badgeStatus: {
