@@ -5,6 +5,8 @@ import { activityDetectionEngine } from '../activity';
 import { safetyDetectionEngine } from '../safety';
 import { safetyService } from './SafetyService';
 import { deviceHeadingService } from './DeviceHeadingService';
+import { driveTripRecorder } from './DriveTripRecorder';
+import type { ActivityHint } from '@carering/drive-core';
 
 export type TrackingProfile = 'stationary' | 'walking' | 'moving';
 export type OnTelemetryCallback = (ping: TelemetryPing) => void;
@@ -120,19 +122,21 @@ export class AdaptiveLocationEngine {
 
     switch (profile) {
       case 'stationary':
-        accuracy = Location.Accuracy.High;
-        distanceInterval = 5;
-        timeInterval = 4000;
+        // Low-power idle target (< 1%/hour): Balanced accuracy, 30s/50m
+        accuracy = Location.Accuracy.Balanced;
+        distanceInterval = 50;
+        timeInterval = 30000;
         break;
       case 'walking':
         accuracy = Location.Accuracy.High;
-        distanceInterval = 3;
-        timeInterval = 2500;
+        distanceInterval = 5;
+        timeInterval = 3000;
         break;
       case 'moving':
-        accuracy = Location.Accuracy.Highest;
-        distanceInterval = 2;
-        timeInterval = 1500;
+        // 1 Hz BestForNavigation for driving telematics
+        accuracy = Location.Accuracy.BestForNavigation;
+        distanceInterval = 0;
+        timeInterval = 1000;
         break;
     }
 
@@ -194,6 +198,32 @@ export class AdaptiveLocationEngine {
     if (safetyEvent && safetyEvent.type !== 'CRASH_DETECTED') {
       safetyService.syncSafetyEvent(safetyEvent).catch(() => {});
     }
+
+    // Feed GPS + OS/fused activity into DriveTripRecorder (pure drive-core lifecycle)
+    const mappedActivity: ActivityHint =
+      confirmed === 'DRIVING' || confirmed === 'RIDING'
+        ? 'driving'
+        : confirmed === 'CYCLING'
+        ? 'cycling'
+        : confirmed === 'WALKING'
+        ? 'walking'
+        : confirmed === 'RUNNING'
+        ? 'running'
+        : 'stationary';
+    driveTripRecorder
+      .onGpsAndActivity(
+        {
+          timestampMs: location.timestamp || Date.now(),
+          lat: location.coords.latitude,
+          lng: location.coords.longitude,
+          speedMs: rawSpeed,
+          headingDeg: location.coords.heading,
+          accuracyM: location.coords.accuracy,
+          altitudeM: location.coords.altitude,
+        },
+        mappedActivity
+      )
+      .catch(() => {});
     let targetProfile: TrackingProfile = 'stationary';
 
     if (

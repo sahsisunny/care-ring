@@ -142,6 +142,78 @@ async function runSimulation() {
   console.log(`- Emergency SOS received: ${sosReceived ? 'YES (PASSED)' : 'NO'}`);
   console.log('==============================================================\n');
 
+  // 4. Driving Trip Scenarios (smooth, aggressive, speeding, distracted) -> Real Ingest Pipeline
+  console.log('--- Step 4: Testing Driving Trip Ingest & Authoritative Scoring Pipeline ---');
+  const HTTP_URL = SERVER_URL.replace(/^ws:\/\//i, 'http://').replace(/^wss:\/\//i, 'https://');
+  const { analyzeTrip, DRIVE_CONFIG } = require('../shared/drive-core/dist');
+
+  async function runTripScenario(name, buildTrackFn) {
+    const { gpsTrack, phoneSignals } = buildTrackFn();
+    const clientTripId = `sim_${name}_${Date.now()}`;
+    const local = analyzeTrip({ gpsTrack, phoneSignals, vehicleProfile: 'car' });
+
+    const upRes = await fetch(`${HTTP_URL}/api/trips`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-user-id': 'user-sarah' },
+      body: JSON.stringify({
+        clientTripId,
+        userId: 'user-sarah',
+        circleId: CIRCLE_ID,
+        startedAtMs: gpsTrack[0].timestampMs,
+        endedAtMs: gpsTrack[gpsTrack.length - 1].timestampMs,
+        vehicleProfile: 'car',
+        gpsTrack,
+        phoneSignals,
+        candidateEvents: local.events,
+        detectorVersion: DRIVE_CONFIG.detectorVersion,
+      }),
+    });
+    if (!upRes.ok) {
+      console.warn(`⚠️ Trip scenario ${name} upload returned HTTP ${upRes.status}`);
+      return;
+    }
+    const upJson = await upRes.json();
+    const compRes = await fetch(`${HTTP_URL}/api/trips/${upJson.tripId}/complete?sync=true`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-user-id': 'user-sarah' },
+      body: JSON.stringify({ endedAtMs: gpsTrack[gpsTrack.length - 1].timestampMs }),
+    });
+    const compJson = await compRes.json();
+    console.log(`🚗 Scenario [${name}] -> status=${compJson.status}, score=${compJson.newScore}, events=${compJson.eventCount}`);
+  }
+
+  const baseTs = Date.now() - 600_000;
+  const makeTrack = (durS, speedFn, phoneSignals = []) => {
+    const gpsTrack = [];
+    let lat = 37.7749;
+    for (let t = 0; t <= durS; t++) {
+      const v = speedFn(t);
+      lat += v / 111111;
+      gpsTrack.push({
+        timestampMs: baseTs + t * 1000,
+        lat,
+        lng: -122.4194,
+        speedMs: v,
+        speedAccuracyMs: 0.5,
+        headingDeg: 0,
+        accuracyM: 5,
+      });
+    }
+    return { gpsTrack, phoneSignals };
+  };
+
+  await runTripScenario('smooth', () => makeTrack(200, () => 14));
+  await runTripScenario('aggressive', () =>
+    makeTrack(200, (t) => (t >= 40 && t < 43 ? 20 - (t - 40) * 5 : t >= 80 && t < 83 ? 5 + (t - 80) * 4.5 : 15))
+  );
+  await runTripScenario('speeding', () => makeTrack(200, () => 36)); // ~130 km/h
+  await runTripScenario('distracted', () =>
+    makeTrack(200, () => 15, [
+      { timestampMs: baseTs + 30_000, onCall: true, audioRoute: 'earpiece' },
+      { timestampMs: baseTs + 50_000, onCall: false, audioRoute: 'earpiece' },
+    ])
+  );
+
   clientSarah.close();
   clientNoah.close();
   process.exit(0);

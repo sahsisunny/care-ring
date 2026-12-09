@@ -1,9 +1,6 @@
 import { Platform, Appearance } from 'react-native';
 import { AppThemeId, LiquidGlassCustomConfig, DEFAULT_GLASS_CONFIG } from './ThemeService';
 
-/**
- * Web helper functions - Flat UI has zero blur or glass filters
- */
 export function getWebGlassCardStyle(_isDark: boolean, _isGlass: boolean = false) {
   return {};
 }
@@ -17,12 +14,14 @@ export function getWebGlassPillStyle(_isDark: boolean, _isGlass: boolean = false
 }
 
 export interface ThemePalette {
-  // CareRing Signature Brand Palette
+  // Primary & Accent (Calm Trust Blue + Warm Teal)
   primary: string;
   primaryDark: string;
   primaryLight: string;
   primarySoft: string;
   primaryBorder: string;
+  accent: string;
+  accentSoft: string;
 
   // CareRing Dual Ring Accents
   ringCyan: string;
@@ -30,7 +29,7 @@ export interface ThemePalette {
   ringPeach: string;
   ringNavy: string;
 
-  // Modern Enterprise Semantic Accents
+  // Semantic
   accentCyan: string;
   accentCyanSoft: string;
   success: string;
@@ -50,7 +49,7 @@ export interface ThemePalette {
   stationary: string;
   offline: string;
 
-  // Emergency / SOS
+  // Emergency / SOS (Reserved ONLY for emergencies)
   sos: string;
   sosDark: string;
   sosLight: string;
@@ -79,7 +78,7 @@ export interface ThemePalette {
   textMuted: string;
   divider: string;
 
-  // Core Glass tokens (retained as solid Flat UI surfaces for compatibility)
+  // Frosted Glass (used ONLY for map overlays)
   glassSurface: string;
   glassWhite: string;
   glassDark: string;
@@ -89,7 +88,6 @@ export interface ThemePalette {
   blurTint: 'light' | 'dark' | 'default' | 'prominent';
   blurIntensity: number;
 
-  // Physical Rendering tokens (solid flat fallbacks)
   glassSpecularTop: string;
   glassSpecularBottom: string;
   glassRefractionTint: string;
@@ -115,51 +113,54 @@ export interface ThemePalette {
 }
 
 const BASE_PALETTE = {
-  primary: '#2563EB',
-  primaryDark: '#1D4ED8',
+  primary: '#1D4ED8', // WCAG AA >= 6.7:1 on white
+  primaryDark: '#1E40AF',
   primaryLight: '#EFF6FF',
   primarySoft: '#DBEAFE',
   primaryBorder: '#BFDBFE',
+  accent: '#0F766E', // Warm Teal, WCAG AA >= 5.4:1 on white
+  accentSoft: 'rgba(15, 118, 110, 0.12)',
 
-  ringCyan: '#06B6D4',
-  ringCoral: '#F43F5E',
-  ringPeach: '#FB923C',
-  ringNavy: '#070B14',
+  ringCyan: '#0D9488',
+  ringCoral: '#DC2626',
+  ringPeach: '#D97706',
+  ringNavy: '#0F172A',
 
-  accentCyan: '#06B6D4',
-  accentCyanSoft: 'rgba(6, 182, 212, 0.12)',
-  success: '#10B981',
-  successSoft: 'rgba(16, 185, 129, 0.12)',
-  warning: '#F59E0B',
-  warningSoft: 'rgba(245, 158, 11, 0.12)',
-  danger: '#E11D48',
-  dangerSoft: 'rgba(225, 29, 72, 0.12)',
+  accentCyan: '#0F766E',
+  accentCyanSoft: 'rgba(15, 118, 110, 0.12)',
+  success: '#047857', // WCAG AA >= 5.4:1 on white
+  successSoft: 'rgba(4, 120, 87, 0.12)',
+  warning: '#B45309', // WCAG AA >= 5.0:1 on white
+  warningSoft: 'rgba(180, 83, 9, 0.12)',
+  danger: '#DC2626',
+  dangerSoft: 'rgba(220, 38, 38, 0.12)',
 
-  moving: '#10B981',
-  movingDark: '#059669',
+  moving: '#047857',
+  movingDark: '#065F46',
   movingLight: '#ECFDF5',
-  stationary: '#2563EB',
-  offline: '#94A3B8',
+  stationary: '#1D4ED8',
+  offline: '#64748B',
 
-  sos: '#E11D48',
-  sosDark: '#BE123C',
-  sosLight: '#FFF1F2',
-  sosBorder: '#FECDD3',
+  // SOS Red reserved strictly for emergency actions & alerts
+  sos: '#DC2626',
+  sosDark: '#B91C1C',
+  sosLight: '#FEF2F2',
+  sosBorder: '#FECACA',
 
-  speeding: '#F43F5E',
-  distracted: '#06B6D4',
-  rapidAccel: '#A855F7',
-  hardBraking: '#F59E0B',
+  speeding: '#DC2626',
+  distracted: '#0F766E',
+  rapidAccel: '#7C3AED',
+  hardBraking: '#B45309',
 
-  batteryHigh: '#10B981',
-  batteryMed: '#F59E0B',
-  batteryLow: '#E11D48',
-  batteryCharging: '#06B6D4',
+  batteryHigh: '#047857',
+  batteryMed: '#B45309',
+  batteryLow: '#DC2626',
+  batteryCharging: '#0F766E',
 
   amberBadgeBg: '#FEF3C7',
-  amberBadgeText: '#B45309',
+  amberBadgeText: '#92400E',
   blueBadgeBg: '#DBEAFE',
-  blueBadgeText: '#1E40AF',
+  blueBadgeText: '#1E3A8A',
 };
 
 export function getThemePalette(
@@ -175,117 +176,110 @@ export function getThemePalette(
     }
   }
 
-  // ──────────────────────────────────────────────────────────────────────
-  // DARK MODE ENTERPRISE OBSIDIAN (Deep midnight surfaces, crisp borders)
-  // ──────────────────────────────────────────────────────────────────────
   if (isDark) {
     return {
       ...BASE_PALETTE,
-      primary: '#3B82F6',
-      primaryDark: '#2563EB',
-      primaryLight: 'rgba(59, 130, 246, 0.16)',
-      primarySoft: 'rgba(59, 130, 246, 0.12)',
-      primaryBorder: 'rgba(59, 130, 246, 0.35)',
+      primary: '#60A5FA', // High contrast on #090D16 & #111827
+      primaryDark: '#3B82F6',
+      primaryLight: 'rgba(96, 165, 250, 0.16)',
+      primarySoft: 'rgba(96, 165, 250, 0.12)',
+      primaryBorder: 'rgba(96, 165, 250, 0.35)',
+      accent: '#2DD4BF',
+      accentSoft: 'rgba(45, 212, 191, 0.14)',
 
-      accentCyan: '#22D3EE',
-      accentCyanSoft: 'rgba(34, 211, 238, 0.14)',
-      success: '#10B981',
-      successSoft: 'rgba(16, 185, 129, 0.15)',
+      accentCyan: '#2DD4BF',
+      accentCyanSoft: 'rgba(45, 212, 191, 0.14)',
+      success: '#34D399',
+      successSoft: 'rgba(52, 211, 153, 0.15)',
       warning: '#FBBF24',
       warningSoft: 'rgba(251, 191, 36, 0.15)',
-      danger: '#FB7185',
-      dangerSoft: 'rgba(251, 113, 133, 0.16)',
-      surfaceElevated: '#162033',
-      surfaceSubtle: '#0B101E',
-      borderFocus: '#60A5FA',
+      danger: '#F87171',
+      dangerSoft: 'rgba(248, 113, 113, 0.16)',
+      surfaceElevated: '#1E293B',
+      surfaceSubtle: '#0F172A',
+      borderFocus: '#93C5FD',
 
-      // Canvas & Surfaces
-      background: '#060913',
-      canvas: '#0A0F1D',
-      card: '#0F172A',
-      cardBorder: 'rgba(255, 255, 255, 0.085)',
-      cardInnerBorder: 'rgba(255, 255, 255, 0.12)',
+      moving: '#34D399',
+      movingDark: '#10B981',
+      movingLight: 'rgba(52, 211, 153, 0.15)',
+      stationary: '#60A5FA',
+      offline: '#94A3B8',
 
-      // Tiles & Lists
-      tileBg: '#0F172A',
-      tileBorder: 'rgba(255, 255, 255, 0.085)',
-      tileBgElevated: '#162033',
-      tileActiveBorder: '#3B82F6',
-      modalCardBg: '#0F172A',
+      sos: '#EF4444',
+      sosDark: '#DC2626',
+      sosLight: 'rgba(239, 68, 68, 0.16)',
+      sosBorder: 'rgba(248, 113, 113, 0.4)',
 
-      // Typography
+      background: '#090D16',
+      canvas: '#0F172A',
+      card: '#111827',
+      cardBorder: 'rgba(255, 255, 255, 0.10)',
+      cardInnerBorder: 'rgba(255, 255, 255, 0.14)',
+
+      tileBg: '#111827',
+      tileBorder: 'rgba(255, 255, 255, 0.10)',
+      tileBgElevated: '#1E293B',
+      tileActiveBorder: '#60A5FA',
+      modalCardBg: '#111827',
+
       textMain: '#F8FAFC',
       textSecondary: '#CBD5E1',
-      textMuted: '#94A3B8',
-      divider: 'rgba(255, 255, 255, 0.075)',
+      textMuted: '#94A3B8', // >= 6.5:1 on #111827
+      divider: 'rgba(255, 255, 255, 0.08)',
 
-      // Flat surfaces
-      glassSurface: '#131C31',
+      glassSurface: 'rgba(17, 24, 39, 0.82)',
       glassWhite: '#1E293B',
-      glassDark: '#060913',
-      glassBorder: 'rgba(255, 255, 255, 0.1)',
+      glassDark: '#090D16',
+      glassBorder: 'rgba(255, 255, 255, 0.14)',
       glassGlow: 'transparent',
       overlay: 'rgba(2, 6, 16, 0.78)',
       blurTint: 'dark',
-      blurIntensity: 0,
+      blurIntensity: 60,
 
       glassSpecularTop: 'transparent',
       glassSpecularBottom: 'transparent',
       glassRefractionTint: 'transparent',
-      glassScrimBg: '#0F172A',
+      glassScrimBg: '#111827',
       glassShimmer: 'transparent',
 
-      inputBg: '#0A0F1D',
-      inputBorder: 'rgba(255, 255, 255, 0.14)',
-      iconBg: '#162033',
+      inputBg: '#0F172A',
+      inputBorder: 'rgba(255, 255, 255, 0.18)',
+      iconBg: '#1E293B',
       statusBar: 'light',
     };
   }
 
-  // ──────────────────────────────────────────────────────────────────────
-  // LIGHT MODE ENTERPRISE PEARL (Crisp clean surfaces, subtle elevation)
-  // ──────────────────────────────────────────────────────────────────────
   return {
     ...BASE_PALETTE,
-    primary: '#2563EB',
-    primaryDark: '#1D4ED8',
-    primaryLight: '#EFF6FF',
-    primarySoft: '#DBEAFE',
-    primaryBorder: '#BFDBFE',
-
     surfaceElevated: '#FFFFFF',
     surfaceSubtle: '#F1F5F9',
-    borderFocus: '#2563EB',
+    borderFocus: '#1D4ED8',
 
-    // Canvas & Surfaces
-    background: '#F4F6FA',
-    canvas: '#EAEFF7',
+    background: '#F6F8FB',
+    canvas: '#EDF2F7',
     card: '#FFFFFF',
-    cardBorder: '#E5E9F2',
-    cardInnerBorder: '#D8E0EE',
+    cardBorder: '#E2E8F0',
+    cardInnerBorder: '#CBD5E1',
 
-    // Tiles & Lists
     tileBg: '#FFFFFF',
-    tileBorder: '#E5E9F2',
+    tileBorder: '#E2E8F0',
     tileBgElevated: '#FFFFFF',
-    tileActiveBorder: '#2563EB',
+    tileActiveBorder: '#1D4ED8',
     modalCardBg: '#FFFFFF',
 
-    // Typography
-    textMain: '#0B1220',
+    textMain: '#0F172A',
     textSecondary: '#334155',
-    textMuted: '#64748B',
-    divider: '#EDF1F7',
+    textMuted: '#475569', // >= 7.5:1 on #FFFFFF (WCAG AA/AAA)
+    divider: '#E2E8F0',
 
-    // Flat surfaces
-    glassSurface: '#FFFFFF',
+    glassSurface: 'rgba(255, 255, 255, 0.85)',
     glassWhite: '#FFFFFF',
-    glassDark: '#0B1220',
-    glassBorder: '#E2E8F0',
+    glassDark: '#0F172A',
+    glassBorder: 'rgba(15, 23, 42, 0.08)',
     glassGlow: 'transparent',
-    overlay: 'rgba(11, 18, 32, 0.52)',
-    blurTint: 'default',
-    blurIntensity: 0,
+    overlay: 'rgba(15, 23, 42, 0.52)',
+    blurTint: 'light',
+    blurIntensity: 60,
 
     glassSpecularTop: 'transparent',
     glassSpecularBottom: 'transparent',
@@ -300,7 +294,6 @@ export function getThemePalette(
   };
 }
 
-// Mutable Colors object for backward compatibility
 export const Colors: ThemePalette = {
   ...getThemePalette('light', DEFAULT_GLASS_CONFIG),
 };
@@ -313,16 +306,15 @@ export function applyThemeToColors(
   Object.assign(Colors, newPalette);
 }
 
-// Initial Avatar Deterministic Vibrant Colors
 const AVATAR_COLORS = [
-  '#7C3AED',
-  '#2563EB',
-  '#0D9488',
-  '#D97706',
-  '#E11D48',
-  '#059669',
-  '#4F46E5',
-  '#DB2777',
+  '#1D4ED8',
+  '#0F766E',
+  '#6D28D9',
+  '#B45309',
+  '#BE185D',
+  '#047857',
+  '#4338CA',
+  '#0369A1',
 ];
 
 export function getAvatarColor(name: string): string {
@@ -335,7 +327,4 @@ export function getAvatarColor(name: string): string {
   return AVATAR_COLORS[index];
 }
 
-// Re-export design architecture tokens for application-wide unified layout
 export * from './layout';
-
-

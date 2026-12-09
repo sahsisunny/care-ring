@@ -7,6 +7,8 @@ import dotenv from 'dotenv';
 import { z } from 'zod';
 import { roomManager } from './ws/roomManager';
 import { circleRoutes } from './routes/circleRoutes';
+import { driveRoutes } from './routes/driveRoutes';
+import { driveQueueService } from './services/driveQueueService';
 import { TelemetryPing } from './types';
 import pool, { query, checkDatabaseHealth, ensureDatabaseSchema } from './db';
 import { getGeocodingStatus } from './services/geocodingService';
@@ -226,7 +228,12 @@ async function bootstrap() {
   });
 
   // 3. Register HTTP Routes
+  // Start pg-boss drive telematics queue
+  await driveQueueService.start();
+
+  // Register routes
   await fastify.register(circleRoutes);
+  await fastify.register(driveRoutes);
 
   // 4. WebSocket Real-time Ingestion & Fan-out Gateway
   // Route: /ws/circles/:circleId?userId=...

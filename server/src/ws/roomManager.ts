@@ -66,6 +66,18 @@ export class RoomManager {
   private verifiedMemberships: Set<string> = new Set();
   private userLastActivity: Map<string, string> = new Map();
   private lastTelemetryTimestamp: Map<string, number> = new Map();
+  private userPersistCache: Map<string, {
+    lastDbUpdateAt: number;
+    lastLocationTime: number;
+    latitude: number;
+    longitude: number;
+    batteryLevel: number;
+    isCharging: boolean;
+    isStationary: boolean;
+    activity?: string;
+    address?: string | null;
+  }> = new Map();
+  private lastGeofenceEval: Map<string, { latitude: number; longitude: number; timestamp: number }> = new Map();
 
   constructor() {
     // Wire up asynchronous address resolution callback
@@ -427,17 +439,33 @@ export class RoomManager {
       }
     }
 
-    // 3. Asynchronous Geofence evaluation using PostGIS with confidence verification
-    geofenceEngine
-      .evaluateGeofences(
-        ping.userId,
-        ping.circleId,
-        effectiveLng,
-        effectiveLat,
-        ping.accuracy || 10,
-        effectiveSpeed,
-        effectiveActivity
-      )
+    // 3. Asynchronous Geofence evaluation using PostGIS (skip redundant queries when stationary at same spot)
+    const prevGeo = this.lastGeofenceEval.get(ping.userId);
+    const geoMovedMeters = prevGeo
+      ? computeDistanceMeters(prevGeo.latitude, prevGeo.longitude, effectiveLat, effectiveLng)
+      : Infinity;
+    const shouldEvalGeofence =
+      !prevGeo ||
+      effectiveSpeed >= 3.0 ||
+      geoMovedMeters >= 15 ||
+      Date.now() - prevGeo.timestamp >= 60_000;
+
+    if (shouldEvalGeofence) {
+      this.lastGeofenceEval.set(ping.userId, {
+        latitude: effectiveLat,
+        longitude: effectiveLng,
+        timestamp: Date.now(),
+      });
+      geofenceEngine
+        .evaluateGeofences(
+          ping.userId,
+          ping.circleId,
+          effectiveLng,
+          effectiveLat,
+          ping.accuracy || 10,
+          effectiveSpeed,
+          effectiveActivity
+        )
       .then((transitions) => {
         for (const transition of transitions) {
           // Exclude the actor so they do not receive an alert about their own movement!
@@ -461,6 +489,7 @@ export class RoomManager {
       .catch((err) => {
         console.error('[RoomManager] Geofence evaluation error:', err);
       });
+    }
 
     // 4. Asynchronous persistence (fire-and-forget for maximum telemetry ingestion throughput)
     this.persistTelemetry(
@@ -971,87 +1000,122 @@ export class RoomManager {
     const effectiveIsStationary = !isSenderReportedMoving && (ping.speed || 0) <= 5.0 && (isStationary || normPingAct === 'stationary');
     const effectiveActivity = ping.activity || (effectiveIsStationary ? 'stationary' : undefined);
 
-    // Check if user exists and enforce out-of-order timestamp protection
-    const userRows = await query('SELECT id, last_location_time FROM users WHERE id = $1', [userUuid]).catch(() => []);
-    if (userRows.length > 0) {
-      const storedTime = userRows[0].last_location_time ? new Date(userRows[0].last_location_time).getTime() : 0;
-      if (ping.timestamp && storedTime && ping.timestamp <= storedTime) {
-        // Telemetry is older than or equal to the currently stored location - do not overwrite
-        return;
+    // Fast in-memory out-of-order check + throttle redundant users table writes when stationary & unchanged
+    const cachedUser = this.userPersistCache.get(ping.userId);
+    if (cachedUser && ping.timestamp && ping.timestamp <= cachedUser.lastLocationTime) {
+      return;
+    }
+
+    const userMovedMeters = cachedUser
+      ? computeDistanceMeters(cachedUser.latitude, cachedUser.longitude, ping.latitude, ping.longitude)
+      : Infinity;
+    const isUserUnchanged = Boolean(
+      cachedUser &&
+      effectiveIsStationary &&
+      cachedUser.isStationary === isStationary &&
+      cachedUser.batteryLevel === ping.batteryLevel &&
+      cachedUser.isCharging === ping.isCharging &&
+      cachedUser.activity === effectiveActivity &&
+      (!resolvedAddress || resolvedAddress === cachedUser.address) &&
+      userMovedMeters < 20 &&
+      now - cachedUser.lastDbUpdateAt < 30_000
+    );
+
+    if (!isUserUnchanged) {
+      // Check if user exists and enforce out-of-order timestamp protection
+      const userRows = cachedUser
+        ? [{ id: userUuid, last_location_time: new Date(cachedUser.lastLocationTime) }]
+        : await query('SELECT id, last_location_time FROM users WHERE id = $1', [userUuid]).catch(() => []);
+      if (userRows.length > 0) {
+        const storedTime = userRows[0].last_location_time ? new Date(userRows[0].last_location_time).getTime() : 0;
+        if (ping.timestamp && storedTime && ping.timestamp <= storedTime) {
+          return;
+        }
+
+        await query(
+          `
+          UPDATE users SET
+            battery_level = $1,
+            is_charging = $2,
+            last_latitude = $3,
+            last_longitude = $4,
+            last_address = COALESCE($5, users.last_address),
+            last_speed = $6,
+            last_heading = $7,
+            stationary_since = TO_TIMESTAMP($8 / 1000.0),
+            is_stationary = $9,
+            last_activity = COALESCE($10, users.last_activity),
+            activity_confidence = COALESCE($11, users.activity_confidence),
+            activity_started_at = COALESCE(TO_TIMESTAMP($12 / 1000.0), users.activity_started_at),
+            last_location_time = TO_TIMESTAMP($13 / 1000.0),
+            last_online_at = NOW()
+          WHERE id = $14
+          `,
+          [
+            ping.batteryLevel,
+            ping.isCharging,
+            ping.latitude,
+            ping.longitude,
+            resolvedAddress,
+            ping.speed,
+            ping.heading,
+            stationaryStartTime,
+            isStationary,
+            effectiveActivity || null,
+            ping.activityConfidence || null,
+            ping.activityStartedAt || null,
+            now,
+            userUuid,
+          ]
+        ).catch(() => []);
+      } else {
+        await query(
+          `
+          INSERT INTO users (
+            id, full_name, battery_level, is_charging,
+            last_latitude, last_longitude, last_address, last_speed, last_heading,
+            stationary_since, is_stationary, last_activity, activity_confidence, activity_started_at,
+            last_location_time, last_online_at
+          )
+          VALUES (
+            $1, $2, $3, $4,
+            $5, $6, $7, $8, $9,
+            TO_TIMESTAMP($10 / 1000.0), $11, $12, $13,
+            CASE WHEN $14 > 0 THEN TO_TIMESTAMP($14 / 1000.0) ELSE NULL END,
+            TO_TIMESTAMP($15 / 1000.0), NOW()
+          )
+          `,
+          [
+            userUuid,
+            displayName,
+            ping.batteryLevel,
+            ping.isCharging,
+            ping.latitude,
+            ping.longitude,
+            resolvedAddress,
+            ping.speed,
+            ping.heading,
+            stationaryStartTime,
+            isStationary,
+            effectiveActivity || null,
+            ping.activityConfidence || null,
+            ping.activityStartedAt || 0,
+            now,
+          ]
+        ).catch(() => []);
       }
 
-      await query(
-        `
-        UPDATE users SET
-          battery_level = $1,
-          is_charging = $2,
-          last_latitude = $3,
-          last_longitude = $4,
-          last_address = COALESCE($5, users.last_address),
-          last_speed = $6,
-          last_heading = $7,
-          stationary_since = TO_TIMESTAMP($8 / 1000.0),
-          is_stationary = $9,
-          last_activity = COALESCE($10, users.last_activity),
-          activity_confidence = COALESCE($11, users.activity_confidence),
-          activity_started_at = COALESCE(TO_TIMESTAMP($12 / 1000.0), users.activity_started_at),
-          last_location_time = TO_TIMESTAMP($13 / 1000.0),
-          last_online_at = NOW()
-        WHERE id = $14
-        `,
-        [
-          ping.batteryLevel,
-          ping.isCharging,
-          ping.latitude,
-          ping.longitude,
-          resolvedAddress,
-          ping.speed,
-          ping.heading,
-          stationaryStartTime,
-          isStationary,
-          effectiveActivity || null,
-          ping.activityConfidence || null,
-          ping.activityStartedAt || null,
-          now,
-          userUuid,
-        ]
-      ).catch(() => []);
-    } else {
-      // If user record doesn't exist yet, insert without touching phone column
-      await query(
-        `
-        INSERT INTO users (
-          id, full_name, battery_level, is_charging,
-          last_latitude, last_longitude, last_address, last_speed, last_heading,
-          stationary_since, is_stationary, last_activity, activity_confidence, activity_started_at,
-          last_location_time, last_online_at
-        )
-        VALUES (
-          $1, $2, $3, $4,
-          $5, $6, $7, $8, $9,
-          TO_TIMESTAMP($10 / 1000.0), $11, $12, $13,
-          CASE WHEN $14 > 0 THEN TO_TIMESTAMP($14 / 1000.0) ELSE NULL END,
-          TO_TIMESTAMP($15 / 1000.0), NOW()
-        )
-        `,
-        [
-          userUuid,
-          displayName,
-          ping.batteryLevel,
-          ping.isCharging,
-          ping.latitude,
-          ping.longitude,
-          resolvedAddress,
-          ping.speed,
-          ping.heading,
-          stationaryStartTime,
-          isStationary,
-          effectiveActivity || null,
-          ping.activityConfidence || null,
-          ping.activityStartedAt || 0,
-          now,
-        ]
-      ).catch(() => []);
+      this.userPersistCache.set(ping.userId, {
+        lastDbUpdateAt: now,
+        lastLocationTime: now,
+        latitude: ping.latitude,
+        longitude: ping.longitude,
+        batteryLevel: ping.batteryLevel,
+        isCharging: ping.isCharging,
+        isStationary,
+        activity: effectiveActivity,
+        address: resolvedAddress || cachedUser?.address || null,
+      });
     }
 
     // Record activity transition into activity_events table (Section 23)
@@ -1149,7 +1213,11 @@ export class RoomManager {
     } else {
       const timeDiffMs = now - lastRec.timestamp;
       const distMeters = computeDistanceMeters(lastRec.latitude, lastRec.longitude, ping.latitude, ping.longitude);
-      const isWithinSameLocation = distMeters < MIN_DISPLACEMENT_METERS;
+      // When stationary (e.g. indoors at Home for hours), absorb GPS accuracy jitter so we never insert duplicate rows
+      const effectiveThreshold = effectiveIsStationary
+        ? Math.max(MIN_DISPLACEMENT_METERS, 75, Math.min(150, (ping.accuracy || 0) * 1.25))
+        : MIN_DISPLACEMENT_METERS;
+      const isWithinSameLocation = distMeters < effectiveThreshold;
 
       if (isWithinSameLocation) {
         // User is within range threshold (same location) -> NEVER insert duplicate rows!

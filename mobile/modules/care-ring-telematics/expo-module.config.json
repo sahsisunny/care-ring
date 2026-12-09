@@ -1,0 +1,10 @@
+{
+  "platforms": ["ios", "android"],
+  "ios": {
+    "modules": ["CareRingTelematicsModule"]
+  },
+  "android": {
+    "modules": ["com.carering.telematics.CareRingTelematicsModule"]
+  }
+}
+

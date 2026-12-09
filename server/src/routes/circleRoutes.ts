@@ -2863,369 +2863,124 @@ export async function circleRoutes(fastify: FastifyInstance) {
     }
   });
 
-  // Internal helper to compute a member's 7-day driving safety report (shared by driver-report and driver-leaderboard)
+  // Internal helper to compute a member's current-week driving safety report from authoritative trips & drive_events
   async function computeMemberDriverReport(userId: string): Promise<any> {
     const userUuid = normalizeToUuid(userId);
     const userRes = await query<{
       full_name: string;
       avatar_url: string | null;
-      last_latitude: number | null;
-      last_longitude: number | null;
-      last_address: string | null;
-    }>('SELECT full_name, avatar_url, last_latitude, last_longitude, last_address FROM users WHERE id = $1', [userUuid]);
+    }>('SELECT full_name, avatar_url FROM users WHERE id = $1', [userUuid]);
 
     const user = userRes[0];
     const memberName = user?.full_name || 'Member';
 
-    // Query real location history for the past 7 days
-    const historyRows = await query<{
-      speed: string | number;
-      heading: string | number;
-      battery_level: number;
-      resolved_address: string | null;
-      recorded_at: string;
-      lat: number;
-      lng: number;
-    }>(
-      `SELECT 
-         speed, 
-         heading, 
-         battery_level, 
-         resolved_address, 
-         recorded_at,
-         ST_Y(location) AS lat, 
-         ST_X(location) AS lng
-       FROM location_history
-       WHERE user_id = $1 AND recorded_at >= NOW() - INTERVAL '7 days'
-       ORDER BY recorded_at ASC`,
-      [userUuid]
-    );
-
-    // Haversine distance helper in km
-    function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
-      const R = 6371;
-      const dLat = ((lat2 - lat1) * Math.PI) / 180;
-      const dLon = ((lon2 - lon1) * Math.PI) / 180;
-      const a =
-        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-        Math.cos((lat1 * Math.PI) / 180) *
-          Math.cos((lat2 * Math.PI) / 180) *
-          Math.sin(dLon / 2) *
-          Math.sin(dLon / 2);
-      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-      return R * c;
-    }
-
-    let totalDistanceKm = 0;
-    let topSpeedKm = 0;
-    const speedingEvents: any[] = [];
-    const hardBrakingEvents: any[] = [];
-    const rapidAccelEvents: any[] = [];
-    const trips: any[] = [];
-
-    let lastRapidAccelMs = 0;
-    let lastHardBrakeMs = 0;
-    let lastSpeedingMs = 0;
-    let overspeedStartMs = 0;
-    let overspeedSamples = 0;
-    let overspeedPeak = 0;
-
-    let currentTripPoints: [number, number][] = [];
-    let currentTripStart: any = null;
-    let currentTripDistance = 0;
-    let currentTripTopSpeed = 0;
-    let currentTripSpeeding = 0;
-    let currentTripHardBraking = 0;
-
-    for (let i = 0; i < historyRows.length; i++) {
-      const fix = historyRows[i];
-      const spd = Number(fix.speed) || 0;
-      const fixTimeMs = new Date(fix.recorded_at).getTime();
-      // Ignore stationary GPS jitter (< 15 km/h) for driving top speed
-      if (spd >= 15 && spd > topSpeedKm) topSpeedKm = Math.round(spd);
-
-      if (i > 0) {
-        const prev = historyRows[i - 1];
-        const dist = haversineKm(prev.lat, prev.lng, fix.lat, fix.lng);
-        const timeDiffHours = (fixTimeMs - new Date(prev.recorded_at).getTime()) / 3600000;
-        if (dist > 0.005 && (timeDiffHours <= 0 || (dist / timeDiffHours) < 180)) {
-          totalDistanceKm += dist;
-        }
-
-        const prevSpd = Number(prev.speed) || 0;
-        const timeDiffSec = (fixTimeMs - new Date(prev.recorded_at).getTime()) / 1000;
-        if (timeDiffSec >= 0.5 && timeDiffSec <= 6) {
-          const speedDelta = spd - prevSpd;
-          const accelMs2 = (speedDelta / 3.6) / timeDiffSec;
-          // Rapid acceleration: a >= 3.0 m/s² (<= 12.0 m/s² anti-spike), gain >= 8 km/h, 15s cooldown
-          if (accelMs2 >= 3.0 && accelMs2 <= 12.0 && speedDelta >= 8 && spd >= 10 && fixTimeMs - lastRapidAccelMs >= 15000) {
-            lastRapidAccelMs = fixTimeMs;
-            rapidAccelEvents.push({
-              id: `ra_${fix.recorded_at}_${i}`,
-              timestamp: fix.recorded_at,
-              timeFormatted: new Date(fix.recorded_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              gForce: Math.round((accelMs2 / 9.81) * 100) / 100,
-              speedBefore: Math.round(prevSpd),
-              speedAfter: Math.round(spd),
-              address: fix.resolved_address || 'Road',
-              evidence: [`Δv/Δt = +${accelMs2.toFixed(2)} m/s² (${Math.round(prevSpd)} → ${Math.round(spd)} km/h in ${timeDiffSec.toFixed(1)}s)`],
-            });
-          // Hard braking: a <= -3.5 m/s² (>= -14.0 m/s² anti-spike), drop >= 10 km/h from >= 20 km/h, 15s cooldown
-          } else if (accelMs2 <= -3.5 && accelMs2 >= -14.0 && speedDelta <= -10 && prevSpd >= 20 && fixTimeMs - lastHardBrakeMs >= 15000) {
-            lastHardBrakeMs = fixTimeMs;
-            hardBrakingEvents.push({
-              id: `hb_${fix.recorded_at}_${i}`,
-              timestamp: fix.recorded_at,
-              timeFormatted: new Date(fix.recorded_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              gForce: Math.round((Math.abs(accelMs2) / 9.81) * 100) / 100,
-              speedBeforeBrake: Math.round(prevSpd),
-              speedAfterBrake: Math.round(spd),
-              address: fix.resolved_address || 'Intersection',
-              latitude: fix.lat,
-              longitude: fix.lng,
-              evidence: [`Δv/Δt = ${accelMs2.toFixed(2)} m/s² (${Math.round(prevSpd)} → ${Math.round(spd)} km/h in ${timeDiffSec.toFixed(1)}s)`],
-            });
-            currentTripHardBraking++;
-          }
-        }
-      }
-
-      // Sustained overspeeding: > 70 km/h (60 km/h default + 10 km/h buffer) for >= 5s across >= 2 fixes, 30s cooldown
-      if (spd > 70) {
-        if (overspeedStartMs === 0) {
-          overspeedStartMs = fixTimeMs;
-          overspeedSamples = 1;
-          overspeedPeak = spd;
-        } else {
-          overspeedSamples++;
-          overspeedPeak = Math.max(overspeedPeak, spd);
-        }
-        if (overspeedSamples >= 2 && fixTimeMs - overspeedStartMs >= 5000 && fixTimeMs - lastSpeedingMs >= 30000) {
-          lastSpeedingMs = fixTimeMs;
-          speedingEvents.push({
-            id: `sp_${fix.recorded_at}_${i}`,
-            timestamp: fix.recorded_at,
-            timeFormatted: new Date(fix.recorded_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            speed: Math.round(overspeedPeak),
-            speedLimit: 60,
-            excessSpeed: Math.round(overspeedPeak - 60),
-            address: fix.resolved_address || 'Main Road',
-            latitude: fix.lat,
-            longitude: fix.lng,
-            evidence: [`Sustained ${Math.round(overspeedPeak)} km/h (>70 km/h threshold) over ${Math.round((fixTimeMs - overspeedStartMs) / 1000)}s`],
-          });
-          currentTripSpeeding++;
-          overspeedStartMs = 0;
-          overspeedSamples = 0;
-          overspeedPeak = 0;
-        }
-      } else {
-        overspeedStartMs = 0;
-        overspeedSamples = 0;
-        overspeedPeak = 0;
-      }
-
-      if (spd > 3.0) {
-        if (!currentTripStart) {
-          currentTripStart = fix;
-          currentTripPoints = [[fix.lat, fix.lng]];
-          currentTripDistance = 0;
-          currentTripTopSpeed = spd;
-          currentTripSpeeding = 0;
-          currentTripHardBraking = 0;
-        } else {
-          const prevPoint = currentTripPoints[currentTripPoints.length - 1];
-          currentTripDistance += haversineKm(prevPoint[0], prevPoint[1], fix.lat, fix.lng);
-          if (spd > currentTripTopSpeed) currentTripTopSpeed = spd;
-          currentTripPoints.push([fix.lat, fix.lng]);
-        }
-      } else {
-        if (currentTripStart && currentTripPoints.length >= 2 && currentTripDistance >= 0.2) {
-          const startTime = new Date(currentTripStart.recorded_at);
-          const endTime = new Date(fix.recorded_at);
-          const durationMins = Math.max(1, Math.round((endTime.getTime() - startTime.getTime()) / 60000));
-          const tripScore = Math.max(70, Math.min(100, 100 - (currentTripSpeeding * 5) - (currentTripHardBraking * 3)));
-
-          trips.push({
-            id: `trip_${trips.length + 1}`,
-            startTimestamp: currentTripStart.recorded_at,
-            endTimestamp: fix.recorded_at,
-            startTimeRaw: startTime.toISOString(),
-            endTimeRaw: endTime.toISOString(),
-            dayLabel: startTime.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }),
-            startTime: startTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            endTime: endTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            durationMins,
-            distanceKm: Math.round(currentTripDistance * 10) / 10,
-            topSpeedKm: Math.round(currentTripTopSpeed),
-            startAddress: currentTripStart.resolved_address || 'Departure Location',
-            endAddress: fix.resolved_address || 'Arrival Location',
-            score: tripScore,
-            speedingCount: currentTripSpeeding,
-            hardBrakingCount: currentTripHardBraking,
-            distractedCount: 0,
-            routeCoordinates: currentTripPoints,
-          });
-        }
-        currentTripStart = null;
-        currentTripPoints = [];
-      }
-    }
-
-    if (currentTripStart && currentTripPoints.length >= 2 && currentTripDistance >= 0.2) {
-      const lastFix = historyRows[historyRows.length - 1];
-      const startTime = new Date(currentTripStart.recorded_at);
-      const endTime = new Date(lastFix.recorded_at);
-      const durationMins = Math.max(1, Math.round((endTime.getTime() - startTime.getTime()) / 60000));
-      const tripScore = Math.max(70, Math.min(100, 100 - (currentTripSpeeding * 5) - (currentTripHardBraking * 3)));
-
-      trips.push({
-        id: `trip_${trips.length + 1}`,
-        startTimestamp: currentTripStart.recorded_at,
-        endTimestamp: lastFix.recorded_at,
-        startTimeRaw: startTime.toISOString(),
-        endTimeRaw: endTime.toISOString(),
-        dayLabel: startTime.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }),
-        startTime: startTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        endTime: endTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        durationMins,
-        distanceKm: Math.round(currentTripDistance * 10) / 10,
-        topSpeedKm: Math.round(currentTripTopSpeed),
-        startAddress: currentTripStart.resolved_address || 'Departure Location',
-        endAddress: lastFix.resolved_address || 'Current Location',
-        score: tripScore,
-        speedingCount: currentTripSpeeding,
-        hardBrakingCount: currentTripHardBraking,
-        distractedCount: 0,
-        routeCoordinates: currentTripPoints,
-      });
-    }
-
-    // Query real verified safety events for the past 7 days
-    const safetyEventsDb = await query<any>(
-      `SELECT * FROM safety_events WHERE user_id = $1 AND timestamp >= NOW() - INTERVAL '7 days' ORDER BY timestamp DESC`,
+    const { getMondayWeekStart } = await import('../services/drivePipelineService');
+    const settingsRes = await query<{ timezone: string }>(
+      `SELECT timezone FROM user_drive_settings WHERE user_id = $1`,
       [userUuid]
     ).catch(() => []);
+    const tz = settingsRes[0]?.timezone || 'UTC';
+    const weekStart = getMondayWeekStart(new Date(), tz);
 
-    const harshCorneringEvents: any[] = [];
-    const dbDistractedEvents: any[] = [];
-    const crashEvents: any[] = [];
+    const weeklyRes = await query<any>(
+      `SELECT distance_km, trip_count, penalty, score, event_counts
+       FROM driver_scores_weekly WHERE user_id = $1 AND week_start = $2::date`,
+      [userUuid, weekStart]
+    ).catch(() => []);
+    const weekly = weeklyRes[0];
 
-    for (const se of safetyEventsDb) {
-      const item = {
-        id: se.id,
-        timestamp: se.timestamp,
-        timeFormatted: new Date(se.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        address: se.address || 'Street',
-        latitude: se.latitude,
-        longitude: se.longitude,
-        speed: se.speed,
-        severity: se.severity,
-        confidence: se.confidence,
-        evidence: se.evidence,
-      };
+    const tripRows = await query<any>(
+      `
+      SELECT id, client_trip_id, started_at, ended_at, distance_m, duration_s, max_speed,
+             mode, vehicle_profile, role, status, score, start_address, end_address
+      FROM trips
+      WHERE user_id = $1
+        AND status <> 'discarded'
+        AND (started_at AT TIME ZONE $2)::date >= $3::date
+      ORDER BY started_at DESC
+      LIMIT 50
+      `,
+      [userUuid, tz, weekStart]
+    ).catch(() => []);
 
-      if (se.event_type === 'HARD_BRAKING') {
-        hardBrakingEvents.push({
-          ...item,
-          speedBeforeBrake: se.speed_before || se.speed,
-          speedAfterBrake: se.speed_after || 0,
-          gForce: Math.abs(se.acceleration || 3.5) / 9.81,
-        });
-      } else if (se.event_type === 'RAPID_ACCELERATION') {
-        rapidAccelEvents.push({
-          ...item,
-          gForce: (se.acceleration || 3.0) / 9.81,
-        });
-      } else if (se.event_type === 'HARSH_CORNERING') {
-        harshCorneringEvents.push({
-          ...item,
-          headingChange: se.heading_change,
-          lateralG: (se.acceleration || 3.5) / 9.81,
-        });
-      } else if (se.event_type === 'OVERSPEEDING') {
-        speedingEvents.push({
-          ...item,
-          speed: se.speed,
-          speedLimit: se.speed_limit || 60,
-          excessSpeed: se.excess_speed || (se.speed - 60),
-        });
-      } else if (se.event_type === 'POSSIBLE_DISTRACTED_DRIVING') {
-        dbDistractedEvents.push({
-          ...item,
-          durationSec: se.duration || 10,
-        });
-      } else if (se.event_type === 'CRASH_DETECTED') {
-        crashEvents.push({
-          ...item,
-          speedBefore: se.speed_before || se.speed,
-          speedAfter: se.speed_after || 0,
-          peakImpactG: se.metadata?.peakImpactG || se.acceleration || 3.5,
-        });
-      }
-    }
+    const eventRows = await query<any>(
+      `
+      SELECT id, client_event_id, trip_id, type, severity, started_at, ended_at,
+             peak_value, speed_start, speed_end, road_speed_limit, limit_source,
+             confidence, signals, status,
+             ST_Y(geom) AS lat, ST_X(geom) AS lng
+      FROM drive_events
+      WHERE user_id = $1 AND status <> 'disputed'
+        AND (started_at AT TIME ZONE $2)::date >= $3::date
+      ORDER BY started_at DESC
+      `,
+      [userUuid, tz, weekStart]
+    ).catch(() => []);
 
-    // Deduplicate events by id
-    const uniqueHb = Array.from(new Map(hardBrakingEvents.map(e => [e.id || e.timestamp, e])).values());
-    const uniqueRa = Array.from(new Map(rapidAccelEvents.map(e => [e.id || e.timestamp, e])).values());
-    const uniqueSp = Array.from(new Map(speedingEvents.map(e => [e.id || e.timestamp, e])).values());
-    const uniqueHc = Array.from(new Map(harshCorneringEvents.map(e => [e.id || e.timestamp, e])).values());
-    const uniqueDi = Array.from(new Map(dbDistractedEvents.map(e => [e.id || e.timestamp, e])).values());
-    const uniqueCrash = Array.from(new Map(crashEvents.map(e => [e.id || e.timestamp, e])).values());
+    const mapEvents = (type: string) =>
+      eventRows
+        .filter((e) => e.type === type)
+        .map((e) => ({
+          id: e.id,
+          clientEventId: e.client_event_id,
+          tripId: e.trip_id,
+          type: e.type,
+          severity: e.severity,
+          status: e.status,
+          confidence: Number(e.confidence),
+          timestamp: e.started_at,
+          endedAt: e.ended_at,
+          speed: Number(e.speed_start || 0),
+          speedLimit: e.road_speed_limit,
+          limitSource: e.limit_source,
+          peakValue: Number(e.peak_value || 0),
+          latitude: e.lat,
+          longitude: e.lng,
+          signals: e.signals || {},
+        }));
 
-    // Transparent scoring model (Section 23 of Safety Detection Layer)
-    // Base: 100
-    // Deductions: Hard braking (-5), Rapid accel (-3), Harsh cornering (-4), Overspeeding (-4), Distraction (-10)
-    let weeklyScore = 100;
-    weeklyScore -= uniqueHb.length * 5;
-    weeklyScore -= uniqueRa.length * 3;
-    weeklyScore -= uniqueHc.length * 4;
-    weeklyScore -= uniqueSp.length * 4;
-    weeklyScore -= uniqueDi.length * 10;
-    weeklyScore -= uniqueCrash.length * 25;
-    weeklyScore = Math.max(50, Math.min(100, weeklyScore));
+    const sp = mapEvents('speeding');
+    const di = mapEvents('phone_use');
+    const ra = mapEvents('rapid_acceleration');
+    const hb = mapEvents('hard_braking');
+    const hc = mapEvents('sharp_turn');
 
-    const safeMilesPct = trips.length > 0
-      ? Math.max(80, Math.min(100, Math.round(100 - (uniqueSp.length * 2.5))))
-      : 100;
+    const totalDistanceKm = weekly ? Number(weekly.distance_km) : 0;
+    const weeklyScore: number | null = weekly && weekly.score !== null ? Number(weekly.score) : null;
+    const topSpeedKm = tripRows.reduce((mx, t) => Math.max(mx, Math.round(Number(t.max_speed || 0))), 0);
+
+    const trips = tripRows.map((t) => ({
+      id: t.id,
+      startTime: t.started_at,
+      endTime: t.ended_at,
+      distanceMeters: Number(t.distance_m || 0),
+      durationMinutes: Math.max(1, Math.round(Number(t.duration_s || 0) / 60)),
+      maxSpeed: Number(t.max_speed || 0),
+      score: t.score,
+      mode: t.mode,
+      role: t.role,
+      status: t.status,
+      startAddress: t.start_address || 'Departure',
+      endAddress: t.end_address || 'Arrival',
+    }));
 
     return {
       success: true,
       userId,
       userName: memberName,
       avatarUrl: user?.avatar_url || null,
-      weekLabel: 'Past 7 Days',
+      weekStart,
+      weekLabel: 'This Week',
       weeklyScore,
+      safetyScore: weeklyScore,
       totalDistanceKm: Math.round(totalDistanceKm * 10) / 10,
-      totalTrips: trips.length,
+      totalTrips: weekly ? Number(weekly.trip_count) : trips.length,
       topSpeedKm,
-      safeMilesPct,
-      speeding: {
-        count: uniqueSp.length,
-        topSpeed: topSpeedKm,
-        events: uniqueSp,
-      },
-      distracted: {
-        count: uniqueDi.length,
-        screenTimeSec: uniqueDi.reduce((acc, d) => acc + (d.durationSec || 0), 0),
-        events: uniqueDi,
-      },
-      rapidAccel: {
-        count: uniqueRa.length,
-        events: uniqueRa,
-      },
-      hardBraking: {
-        count: uniqueHb.length,
-        events: uniqueHb,
-      },
-      harshCornering: {
-        count: uniqueHc.length,
-        events: uniqueHc,
-      },
-      crash: {
-        count: uniqueCrash.length,
-        events: uniqueCrash,
-      },
+      speeding: { count: sp.length, events: sp },
+      distracted: { count: di.length, events: di },
+      rapidAccel: { count: ra.length, events: ra },
+      hardBraking: { count: hb.length, events: hb },
+      harshCornering: { count: hc.length, events: hc },
       trips,
     };
   }
@@ -3282,7 +3037,7 @@ export async function circleRoutes(fastify: FastifyInstance) {
               userId: m.id,
               fullName: m.full_name,
               avatarUrl: m.avatar_url,
-              weeklyScore: rep.weeklyScore ?? 100,
+              weeklyScore: rep.weeklyScore ?? null,
               topSpeedKm: rep.topSpeedKm ?? 0,
               eventsCount,
               speedingCount: rep.speeding?.count || 0,
@@ -3298,7 +3053,7 @@ export async function circleRoutes(fastify: FastifyInstance) {
               userId: m.id,
               fullName: m.full_name,
               avatarUrl: m.avatar_url,
-              weeklyScore: 100,
+              weeklyScore: null,
               topSpeedKm: 0,
               eventsCount: 0,
               speedingCount: 0,
@@ -3313,17 +3068,32 @@ export async function circleRoutes(fastify: FastifyInstance) {
         })
       );
 
-      // 3. Sort by weeklyScore descending (highest score = rank 1), then fewer events
+      // 3. Sort scored members first by weeklyScore descending, unscored last
       leaderboardData.sort((a, b) => {
-        if (b.weeklyScore !== a.weeklyScore) return b.weeklyScore - a.weeklyScore;
-        return a.eventsCount - b.eventsCount;
+        if (a.weeklyScore !== null && b.weeklyScore !== null) {
+          if (b.weeklyScore !== a.weeklyScore) return b.weeklyScore - a.weeklyScore;
+          return a.eventsCount - b.eventsCount;
+        }
+        if (a.weeklyScore !== null) return -1;
+        if (b.weeklyScore !== null) return 1;
+        return a.fullName.localeCompare(b.fullName);
       });
 
-      // 4. Assign ranks
-      const ranked = leaderboardData.map((item, idx) => ({
-        ...item,
-        rank: idx + 1,
-      }));
+      // 4. Assign ranks (null if unscored; ties share rank)
+      let lastScore: number | null = null;
+      let lastRank = 0;
+      let scoredIdx = 0;
+      const ranked = leaderboardData.map((item) => {
+        if (item.weeklyScore === null) {
+          return { ...item, rank: null };
+        }
+        scoredIdx++;
+        if (item.weeklyScore !== lastScore) {
+          lastRank = scoredIdx;
+          lastScore = item.weeklyScore;
+        }
+        return { ...item, rank: lastRank };
+      });
 
       return reply.send({ success: true, leaderboard: ranked });
     } catch (err) {

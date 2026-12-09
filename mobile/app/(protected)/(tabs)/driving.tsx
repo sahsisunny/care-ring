@@ -6,7 +6,7 @@ export default function DrivingTab() {
   const { triggerTabPress } = useMapSession();
 
   useEffect(() => {
-    triggerTabPress('driving');
+    triggerTabPress('drive');
   }, [triggerTabPress]);
 
   return <Redirect href="/(protected)/(tabs)" />;

@@ -23,33 +23,10 @@ import { Ionicons, Feather, MaterialIcons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MapView, MapViewRef, MapViewportInfo } from '../components/MapView';
-import { TopFloatingHeader } from '../components/TopFloatingHeader';
-import { DynamicMemberRadar } from '../components/DynamicMemberRadar';
-import { BottomDraggableSheet } from '../components/BottomDraggableSheet';
-import { BottomNavBar, BottomNavTab } from '../components/BottomNavBar';
-import { CreateCircleModal, CreateCirclePayload } from '../components/modals/CreateCircleModal';
-import { JoinCircleModal } from '../components/modals/JoinCircleModal';
-import { InviteMemberModal } from '../components/modals/InviteMemberModal';
-import { ManageCirclesModal } from '../components/modals/ManageCirclesModal';
-import { CircleSettingsModal } from '../components/modals/CircleSettingsModal';
-import { ProfilePhotoModal } from '../components/modals/ProfilePhotoModal';
-import { AlertsInboxModal, AlertItem } from '../components/modals/AlertsInboxModal';
-import { WeeklyDriveReportModal } from '../components/modals/WeeklyDriveReportModal';
-import { CreateBubbleModal } from '../components/modals/CreateBubbleModal';
-import { SavePlaceModal } from '../components/modals/SavePlaceModal';
-import { CheckInModal } from '../components/modals/CheckInModal';
-import {
-  TriggerSOSModal,
-  IncomingSOSAlertModal,
-} from '../components/modals/EmergencySOSModal';
+import { MainTabId } from '../../app/(protected)/_layout';
 import { CrashCountdownModal } from '../components/modals/CrashCountdownModal';
 import { safetyDetectionEngine, SafetyConfig, SafetyEvent } from '../safety';
 import { safetyService } from '../services/SafetyService';
-import { GroupChatModal } from '../components/modals/GroupChatModal';
-import { DirectChatModal } from '../components/modals/DirectChatModal';
-import { MemberTimelineModal } from '../components/modals/MemberTimelineModal';
-import { PermissionsModal } from '../components/modals/PermissionsModal';
-import { MapStylePickerModal } from '../components/modals/MapStylePickerModal';
 import { AppUpdateBanner } from '../components/banners/AppUpdateBanner';
 import { AppUpdateModal } from '../components/modals/AppUpdateModal';
 import { MemberData } from '../models/Member';
@@ -77,10 +54,15 @@ import { sirenService } from '../services/SirenService';
 import { useTheme } from '../theme/ThemeContext';
 import { PRODUCTION_WS_URL } from '../services/backendUrl';
 
+import { MapTabView } from './MapTabView';
+import { PlacesTabScreen } from './PlacesTabScreen';
 import { DrivingTabScreen } from './DrivingTabScreen';
-import { SafetyTabScreen } from './SafetyTabScreen';
-import { SettingsTabScreen } from './SettingsTabScreen';
+import { ChatTabScreen } from './ChatTabScreen';
+import { CircleTabScreen } from './CircleTabScreen';
+import { SenderSOSScreen, ReceiverSOSScreen } from './SOSScreen';
+import { TimelineScreen } from './TimelineScreen';
 import { FeaturesCatalogModal } from './FeaturesCatalogModal';
+type AlertItem = any;
 import {
   TileCacheService,
   CacheStats,
@@ -95,12 +77,13 @@ interface MapScreenProps {
   backendWsUrl?: string;
   onSignOut: () => void;
   onServerChanged?: (newWsUrl: string) => void;
-  initialTab?: BottomNavTab;
-  controlledActiveTab?: BottomNavTab;
-  onNavTabChange?: (tab: BottomNavTab) => void;
+  initialTab?: MainTabId;
+  controlledActiveTab?: MainTabId;
+  onNavTabChange?: (tab: MainTabId) => void;
   hideBottomBar?: boolean;
   onTabBarHiddenChange?: (hidden: boolean) => void;
   externalTabPullUpTrigger?: number;
+  onUnreadChatCountChange?: (count: number) => void;
 }
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
@@ -111,28 +94,29 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   backendWsUrl = PRODUCTION_WS_URL,
   onSignOut,
   onServerChanged,
-  initialTab = 'location',
+  initialTab = 'map',
   controlledActiveTab,
   onNavTabChange,
   hideBottomBar = false,
   onTabBarHiddenChange,
   externalTabPullUpTrigger,
+  onUnreadChatCountChange,
 }) => {
   const mapRef = useRef<MapViewRef>(null);
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
 
   // Tab Navigation State & History Stack
-  const [internalActiveNavTab, setInternalActiveNavTab] = useState<BottomNavTab>(controlledActiveTab || initialTab);
+  const [internalActiveNavTab, setInternalActiveNavTab] = useState<MainTabId>(controlledActiveTab || initialTab);
   const activeNavTab = controlledActiveTab !== undefined ? controlledActiveTab : internalActiveNavTab;
-  const setActiveNavTab = useCallback((tab: BottomNavTab) => {
+  const setActiveNavTab = useCallback((tab: MainTabId) => {
     setInternalActiveNavTab(tab);
     onNavTabChange?.(tab);
   }, [onNavTabChange]);
-  const tabHistoryRef = useRef<BottomNavTab[]>([controlledActiveTab || initialTab]);
+  const tabHistoryRef = useRef<MainTabId[]>([controlledActiveTab || initialTab]);
   const [isSettingsSubView, setIsSettingsSubView] = useState(false);
   const isSettingsSubViewRef = useRef(false);
-  const activeNavTabRef = useRef<BottomNavTab>(controlledActiveTab || initialTab);
+  const activeNavTabRef = useRef<MainTabId>(controlledActiveTab || initialTab);
 
   useEffect(() => {
     if (controlledActiveTab !== undefined) {
@@ -201,35 +185,27 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   const [bannerMessage, setBannerMessage] = useState<string | null>(null);
   const bannerAnim = useRef(new Animated.Value(-100)).current;
 
-  // Modals Visibility
-  const [showManageCircles, setShowManageCircles] = useState(false);
-  const [showCircleSettings, setShowCircleSettings] = useState(false);
-  const [showProfilePhotoModal, setShowProfilePhotoModal] = useState(false);
-  const [showAlertsInbox, setShowAlertsInbox] = useState(false);
-  const [showWeeklyReport, setShowWeeklyReport] = useState(false);
-  const [showCreateBubble, setShowCreateBubble] = useState(false);
-  const [showSavePlace, setShowSavePlace] = useState(false);
-  const [savePlaceMember, setSavePlaceMember] = useState<MemberData | null>(null);
-  const [editingPlace, setEditingPlace] = useState<any | null>(null);
-  const [reportMember, setReportMember] = useState<MemberData | null>(null);
-  const [bubbleMember, setBubbleMember] = useState<MemberData | null>(null);
-  const [driverReportData, setDriverReportData] = useState<any>(null);
-  const [selectedCircleMeta, setSelectedCircleMeta] = useState<CircleCustomMeta | null>(null);
+  // Connection & Unread Chat State
+  const [isWsConnected, setIsWsConnected] = useState(true);
+  const [unreadGroupCount, setUnreadGroupCount] = useState(0);
+  const [unreadDirectCounts, setUnreadDirectCounts] = useState<Record<string, number>>({});
 
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  const [showJoinModal, setShowJoinModal] = useState(false);
-  const [showInviteModal, setShowInviteModal] = useState(false);
+  useEffect(() => {
+    const dmTotal = Object.values(unreadDirectCounts).reduce((sum, n) => sum + n, 0);
+    onUnreadChatCountChange?.(unreadGroupCount + dmTotal);
+  }, [unreadGroupCount, unreadDirectCounts, onUnreadChatCountChange]);
+
+  // Modals Visibility
+  const [selectedCircleMeta, setSelectedCircleMeta] = useState<CircleCustomMeta | null>(null);
   const [showFeaturesCatalog, setShowFeaturesCatalog] = useState(false);
-  const [showTriggerSOS, setShowTriggerSOS] = useState(false);
   const [pendingCrashEvent, setPendingCrashEvent] = useState<SafetyEvent | null>(null);
   const [showCrashCountdown, setShowCrashCountdown] = useState(false);
   const [incomingSOS, setIncomingSOS] = useState<SOSAlertData | null>(null);
   const [myActiveSOS, setMyActiveSOS] = useState(false);
   const [isSirenPlaying, setIsSirenPlaying] = useState(false);
 
-  // Map rotation & style picker state
+  // Map rotation state
   const [mapBearing, setMapBearing] = useState(0);
-  const [showMapStylePicker, setShowMapStylePicker] = useState(false);
 
   useEffect(() => {
     const unsubSiren = sirenService.subscribe((playing) => {
@@ -302,28 +278,20 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   const [isCachingTiles, setIsCachingTiles] = useState(false);
 
   // Chat & Timeline State
-  const [showCheckInModal, setShowCheckInModal] = useState(false);
-  const [showChatModal, setShowChatModal] = useState(false);
   const [showTimelineModal, setShowTimelineModal] = useState(false);
   const [timelineInitialFilter, setTimelineInitialFilter] = useState<'all' | 'places' | 'drives'>('all');
-  const [showPermissionsModal, setShowPermissionsModal] = useState(false);
   const [isSheetExpanded, setIsSheetExpanded] = useState(false);
-  const [sheetCollapseKey, setSheetCollapseKey] = useState(0);
-  const [tabPullUpTriggers, setTabPullUpTriggers] = useState<Record<BottomNavTab, number>>({
-    location: 0,
-    driving: 0,
-    safety: 0,
-    settings: 0,
+  const [tabPullUpTriggers, setTabPullUpTriggers] = useState<Record<MainTabId, number>>({
+    map: 0,
+    places: 0,
+    drive: 0,
+    chat: 0,
+    circle: 0,
   });
 
-  const handleCollapseMemberList = useCallback(() => {
-    setIsSheetExpanded(false);
-    setSheetCollapseKey((prev) => prev + 1);
-  }, []);
   const [timelineMember, setTimelineMember] = useState<MemberData | null>(null);
   const [activeTimelineRouteUser, setActiveTimelineRouteUser] = useState<string | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
-  const [showDirectChat, setShowDirectChat] = useState(false);
   const [directChatPeer, setDirectChatPeer] = useState<MemberData | null>(null);
   const [directMessages, setDirectMessages] = useState<DirectChatMessage[]>([]);
 
@@ -332,14 +300,6 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   const locationEngineRef = useRef<AdaptiveLocationEngine | null>(null);
   const interpolatorRef = useRef<MarkerInterpolator | null>(null);
   const directChatPeerRef = useRef<MemberData | null>(null);
-  const showChatModalRef = useRef(false);
-  const showDirectChatRef = useRef(false);
-  useEffect(() => {
-    showChatModalRef.current = showChatModal;
-  }, [showChatModal]);
-  useEffect(() => {
-    showDirectChatRef.current = showDirectChat;
-  }, [showDirectChat]);
   const hasCenteredInitialRef = useRef(false);
   const lastStateUpdateRef = useRef<Record<string, { time: number; lat: number; lng: number; battery: number; isCharging: boolean; isStationary: boolean }>>({});
   const lastTelemetryTimestampRef = useRef<Record<string, number>>({});
@@ -570,7 +530,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
 
   // Ensure map recalculates tile layout when switching back to location, driving, or safety tab
   useEffect(() => {
-    if (activeNavTab !== 'settings') {
+    if (activeNavTab !== 'circle') {
       const timer = setTimeout(() => {
         mapRef.current?.invalidateSize();
       }, 100);
@@ -734,14 +694,11 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         return;
       }
 
-      // Only if location is completely missing, check if we should auto-prompt
+      // Permission priming is handled in onboarding; request silently if needed
       const shouldPrompt = await backgroundLocationService.shouldAutoPromptPermissions();
       if (shouldPrompt) {
         backgroundLocationService.markPermissionsAutoPrompted();
-        const timer = setTimeout(() => {
-          setShowPermissionsModal(true);
-        }, 350);
-        return () => clearTimeout(timer);
+        backgroundLocationService.requestAllPermissions().catch(() => {});
       }
     });
   }, []);
@@ -1240,8 +1197,8 @@ export const MapScreen: React.FC<MapScreenProps> = ({
           return [...prev, msg];
         });
         if (msg.userId !== currentUserId) {
-          // Only show banner if user is not currently inside circle chat
-          if (!showChatModalRef.current) {
+          if (activeNavTabRef.current !== 'chat') {
+            setUnreadGroupCount((c) => c + 1);
             notificationService.notifyChat(msg.userName, msg.content, msg.userId, msg.avatarUrl, false);
           }
         }
@@ -1267,9 +1224,11 @@ export const MapScreen: React.FC<MapScreenProps> = ({
           });
         }
         if (msg.senderId !== currentUserId) {
-          // Only show banner if user is not actively chatting with this specific sender in direct chat
-          const isDirectChattingWithSender = showDirectChatRef.current && activePeerId === msg.senderId;
-          if (!isDirectChattingWithSender) {
+          if (activeNavTabRef.current !== 'chat') {
+            setUnreadDirectCounts((prev) => ({
+              ...prev,
+              [msg.senderId]: (prev[msg.senderId] || 0) + 1,
+            }));
             notificationService.notifyChat(msg.senderName, msg.content, msg.senderId, msg.senderAvatar, true);
           }
         }
@@ -1345,6 +1304,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
 
       // Socket status change
       client.onStatusChange = (connected) => {
+        setIsWsConnected(connected);
         if (connected) {
           setMembersMap((prev) => {
             const self = prev[currentUserId];
@@ -2007,7 +1967,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     if (!selectedCircle) return;
     setDirectChatPeer(peer);
     directChatPeerRef.current = peer;
-    setShowDirectChat(true);
+    setActiveNavTab('chat');
     setIsLoadingDirectMessages(true);
     try {
       const msgs = await authService.fetchDirectMessages(
@@ -2245,8 +2205,8 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   }, []);
 
   // Stable tab-switch handler so BottomNavBar never re-renders and records navigation history
-  const handleNavTabSelect = useCallback((tab: BottomNavTab) => {
-    if (tab === 'location') {
+  const handleNavTabSelect = useCallback((tab: MainTabId) => {
+    if (tab === 'map') {
       resetMapOverlays();
     }
     setTabPullUpTriggers((prev) => ({
@@ -2281,22 +2241,16 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     if (notif.type === 'chat') {
       const isDirect = notif.actionPayload?.isDirect;
       if (isDirect && targetMember) {
-        // Navigate directly to 1-on-1 Direct Chat with this member
-        setShowChatModal(false);
         directChatPeerRef.current = targetMember;
         setDirectChatPeer(targetMember);
-        setShowDirectChat(true);
-      } else {
-        // Navigate to Family Circle Chat
-        setShowDirectChat(false);
-        setShowChatModal(true);
-        if (selectedCircle) loadMessages(selectedCircle.id);
       }
+      handleNavTabSelect('chat');
+      if (selectedCircle) loadMessages(selectedCircle.id);
       return;
     }
 
     if (notif.type === 'sos') {
-      handleNavTabSelect('location');
+      handleNavTabSelect('map');
       const victimLat = notif.actionPayload?.victimLat || targetMember?.latitude;
       const victimLng = notif.actionPayload?.victimLng || targetMember?.longitude;
       if (victimLat && victimLng) {
@@ -2309,7 +2263,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     }
 
     if (notif.type === 'geofence') {
-      handleNavTabSelect('location');
+      handleNavTabSelect('map');
       if (notif.actionPayload?.latitude && notif.actionPayload?.longitude) {
         mapRef.current?.animateToPosition(
           notif.actionPayload.latitude,
@@ -2330,7 +2284,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     }
 
     // Speeding, Movement, Low Battery, Info, etc.
-    handleNavTabSelect('location');
+    handleNavTabSelect('map');
     if (targetMember) {
       handleSelectMember(targetMember);
       if (targetMember.latitude && targetMember.longitude) {
@@ -2479,12 +2433,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     membersMap[currentUserId]?.resolvedAddress ||
     null;
 
-  const handleTriggerSOS = useCallback(() => {
-    setShowTriggerSOS(true);
-  }, []);
-
   const handleConfirmSOS = useCallback(async () => {
-    setShowTriggerSOS(false);
     // Burst privacy bubble immediately on emergency SOS for life safety
     setMembersMap((prev) => {
       const self = prev[currentUserId];
@@ -2618,10 +2567,9 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     fetchCircleMembers(circle.id);
     loadMessages(circle.id);
     showToast(`Switched to "${circle.name}"`);
-    setShowManageCircles(false);
   };
 
-  const handleCreateCircle = async (payload: CreateCirclePayload | string) => {
+  const handleCreateCircle = async (payload: { name: string; circleType?: string; badgeEmoji?: string; distanceUnit?: string; imageUrl?: string | null; bubblesAllowed?: boolean; invitePolicy?: 'all' | 'admins_only' } | string) => {
     const params = typeof payload === 'string' ? { name: payload } : payload;
     const newCircle = await authService.createCircle({
       backendUrl: backendWsUrl,
@@ -2752,53 +2700,8 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     showToast(`Sent ${emoji} ${label} to ${member.fullName}!`);
   }, [displayName, selectedCircle, backendWsUrl, showToast]);
 
-  const handleCheckIn = useCallback(() => {
-    setShowCheckInModal(true);
-  }, []);
-
-  const handleCloseCheckIn = useCallback(() => {
-    setShowCheckInModal(false);
-  }, []);
-
-  const handleConfirmCheckIn = useCallback(async (place: {
-    name: string;
-    address: string;
-    latitude: number;
-    longitude: number;
-  }) => {
-    const lat = place.latitude || myPosition?.latitude || 12.9095;
-    const lng = place.longitude || myPosition?.longitude || 77.6753;
-    const addr = place.address ? `${place.name} (${place.address})` : place.name;
-    wsClientRef.current?.sendCheckIn(addr, lat, lng, displayName);
-    if (selectedCircle) {
-      authService.sendCheckIn(backendWsUrl, selectedCircle.id, {
-        address: addr,
-        latitude: lat,
-        longitude: lng,
-      });
-    }
-    showToast(`📍 Checked in at ${place.name}! Broadcasted to circle.`);
-  }, [myPosition?.latitude, myPosition?.longitude, displayName, selectedCircle, backendWsUrl, showToast]);
-
-  const handleCloseBubble = useCallback(() => {
-    setShowCreateBubble(false);
-    setBubbleMember(null);
-    resetMapOverlays();
-  }, [resetMapOverlays]);
-
-  const handleBubbleRadiusChange = useCallback((_radiusMeters: number) => {
-    // Keep radius adjustment preview inside CreateBubbleModal only so the main map remains completely clean
-  }, []);
-
-  const handleCloseSavePlace = useCallback(() => {
-    setShowSavePlace(false);
-    setEditingPlace(null);
-    setSavePlaceMember(null);
-    resetMapOverlays();
-  }, [resetMapOverlays]);
-
   const handleConfirmBubble = async (radiusMeters: number, durationMinutes: number) => {
-    const target = bubbleMember || membersMap[currentUserId];
+    const target = membersMap[currentUserId];
     const isSelf = !target || target.id === currentUserId;
     const lat = isSelf
       ? (myPosition?.latitude ?? target?.latitude ?? 12.9095)
@@ -2883,9 +2786,6 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   };
 
   const handleSavePlace = async (place: any) => {
-    setShowSavePlace(false);
-    setEditingPlace(null);
-    setSavePlaceMember(null);
     resetMapOverlays();
     if (!selectedCircle) return;
     try {
@@ -2906,38 +2806,6 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     } catch (e) {
       console.warn('[MapScreen] Error saving place:', e);
     }
-  };
-
-  const handleUpdatePlace = async (place: any) => {
-    if (!selectedCircle || !editingPlace) return;
-    setShowSavePlace(false);
-    setEditingPlace(null);
-    setSavePlaceMember(null);
-    resetMapOverlays();
-    try {
-      const updated = await authService.updatePlace(backendWsUrl, selectedCircle.id, editingPlace.id, {
-        name: place.name,
-        category: place.category,
-        latitude: place.latitude,
-        longitude: place.longitude,
-        radiusMeters: place.radiusMeters || 200,
-        notifyOnEnter: place.notifyOnEnter !== false,
-        notifyOnExit: place.notifyOnExit !== false,
-      });
-      if (updated) {
-        setPlacesList((prev) => prev.map((p) => p.id === updated.id ? { ...p, ...updated } : p));
-        syncService.onRemotePlaceUpdated(selectedCircle.id, updated);
-        showToast(`✏️ "${place.name}" updated.`);
-      }
-    } catch (e) {
-      console.warn('[MapScreen] Error updating place:', e);
-    }
-  };
-
-  const handleEditPlace = (place: any) => {
-    setEditingPlace(place);
-    setSavePlaceMember(null);
-    setShowSavePlace(true);
   };
 
   const handleDeletePlace = async (placeId: string) => {
@@ -2965,34 +2833,19 @@ export const MapScreen: React.FC<MapScreenProps> = ({
 
   const handleTriggerFeature = (actionId: string) => {
     switch (actionId) {
-      case 'open_map':
-        setActiveNavTab('location');
-        break;
       case 'open_safety':
-        setActiveNavTab('safety');
+      case 'open_places':
+        setActiveNavTab('places');
         break;
       case 'open_driver_report':
-        setActiveNavTab('driving');
-        break;
       case 'open_speeding':
-        setActiveNavTab('driving');
+        setActiveNavTab('drive');
         break;
       case 'trigger_sos':
-        setShowTriggerSOS(true);
+        handleConfirmSOS();
         break;
       case 'open_bubble':
-        if (selectedCircleMeta?.bubblesAllowed === false && !isCurrentUserAdminOrOwner) {
-          Alert.alert(
-            'Ghost Mode Restricted',
-            'Ghost mode is disabled by the Circle administrator for members in this Circle.'
-          );
-          break;
-        }
-        setBubbleMember(membersList.find((m) => m.id === currentUserId) || null);
-        setShowCreateBubble(true);
-        break;
-      case 'open_places':
-        setShowSavePlace(true);
+        setActiveNavTab('circle');
         break;
       case 'open_timeline':
         if (membersList.length > 0) {
@@ -3001,20 +2854,18 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         }
         break;
       case 'open_chat':
-        setShowChatModal(true);
+        setActiveNavTab('chat');
         if (selectedCircle) loadMessages(selectedCircle.id);
         break;
       case 'open_circle_settings':
-        setShowCircleSettings(true);
-        break;
-      case 'open_map_styles':
-        setActiveNavTab('location');
-        setShowMapStylePicker(true);
-        break;
       case 'open_settings':
       case 'open_privacy':
       case 'offline_tiles':
-        setActiveNavTab('settings');
+        setActiveNavTab('circle');
+        break;
+      case 'open_map_styles':
+      case 'open_map':
+        setActiveNavTab('map');
         break;
       default:
         break;
@@ -3123,62 +2974,11 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     showToast(`Offline raster cache for ${activeMapStyle.name} cleared.`);
   };
 
-  const handleOpenWeeklyReport = useCallback(async (member: MemberData) => {
-    setReportMember(member);
-    setShowWeeklyReport(true);
-    setIsLoadingDriverReport(true);
-    try {
-      if (selectedCircle) {
-        const data = await authService.fetchDriverReport(backendWsUrl, selectedCircle.id, member.id);
-        if (data) {
-          setDriverReportData(data);
-        }
-      }
-    } catch (err) {
-      console.warn('[MapScreen] Error fetching driver report:', err);
-    } finally {
-      setIsLoadingDriverReport(false);
-    }
-  }, [selectedCircle, backendWsUrl]);
-
-  // Memoized handlers for BottomDraggableSheet to prevent massive child re-renders
   const handleDeselectMember = useCallback(() => {
     setSelectedMember(null);
     setFocusedMemberId(null);
     // Stop map auto-follow when profile sheet is dismissed
     mapRef.current?.setFollowingMember?.(null);
-  }, []);
-
-  const handleAddPerson = useCallback(() => {
-    if (selectedCircleMeta?.invitePolicyAdminsOnly && !isCurrentUserAdminOrOwner) {
-      Alert.alert(
-        'Invite Restricted',
-        'Only circle admins and the owner can invite new members to this Circle.'
-      );
-      return;
-    }
-    setShowInviteModal(true);
-  }, [selectedCircleMeta?.invitePolicyAdminsOnly, isCurrentUserAdminOrOwner]);
-
-  const handleSavePlaceTapped = useCallback((m: MemberData) => {
-    setSavePlaceMember(m);
-    setShowSavePlace(true);
-  }, []);
-
-  const handleCreateBubbleTapped = useCallback((m: MemberData) => {
-    if (selectedCircleMeta?.bubblesAllowed === false && !isCurrentUserAdminOrOwner) {
-      Alert.alert(
-        'Ghost Mode Restricted',
-        'Ghost mode is disabled by the Circle administrator for members in this Circle.'
-      );
-      return;
-    }
-    setBubbleMember(m);
-    setShowCreateBubble(true);
-  }, [selectedCircleMeta?.bubblesAllowed, isCurrentUserAdminOrOwner]);
-
-  const handleViewSpeeding = useCallback((m: MemberData) => {
-    setActiveNavTab('driving');
   }, []);
 
   const handleViewTimeline = useCallback((m: MemberData, filter: 'all' | 'places' | 'drives' = 'all') => {
@@ -3187,13 +2987,8 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     setShowTimelineModal(true);
   }, []);
 
-  const handleOpenChat = useCallback(() => {
-    setShowChatModal(true);
-    if (selectedCircle) loadMessages(selectedCircle.id);
-  }, [selectedCircle, loadMessages]);
-
   // ─── Universal Navigation, Back Stack & Swipe Gesture Management ───────────
-  const TABS: BottomNavTab[] = useMemo(() => ['location', 'driving', 'safety', 'settings'], []);
+  const TABS: MainTabId[] = useMemo(() => ['map', 'places', 'drive', 'chat', 'circle'], []);
 
   const handleNextTab = useCallback(() => {
     const currentIndex = TABS.indexOf(activeNavTab);
@@ -3228,24 +3023,10 @@ export const MapScreen: React.FC<MapScreenProps> = ({
 
   const hasAnyModalOpen = Boolean(
     incomingSOS ||
+    myActiveSOS ||
     showCrashCountdown ||
-    showTriggerSOS ||
-    showDirectChat ||
-    showChatModal ||
     showTimelineModal ||
-    showCheckInModal ||
-    showCreateBubble ||
-    showSavePlace ||
-    showWeeklyReport ||
-    showPermissionsModal ||
-    showFeaturesCatalog ||
-    showManageCircles ||
-    showCircleSettings ||
-    showProfilePhotoModal ||
-    showAlertsInbox ||
-    showCreateModal ||
-    showJoinModal ||
-    showInviteModal
+    showFeaturesCatalog
   );
 
   const isAnySubViewOrModalOpen = Boolean(
@@ -3275,95 +3056,16 @@ export const MapScreen: React.FC<MapScreenProps> = ({
       setPendingCrashEvent(null);
       return true;
     }
-    if (showTriggerSOS) {
-      setShowTriggerSOS(false);
-      return true;
-    }
-    if (showDirectChat) {
-      setShowDirectChat(false);
-      return true;
-    }
-    if (showChatModal) {
-      setShowChatModal(false);
-      return true;
-    }
     if (showTimelineModal) {
       setShowTimelineModal(false);
-      return true;
-    }
-    if (showCheckInModal) {
-      setShowCheckInModal(false);
-      return true;
-    }
-    if (showCreateBubble) {
-      setShowCreateBubble(false);
-      return true;
-    }
-    if (showSavePlace) {
-      setShowSavePlace(false);
-      return true;
-    }
-    if (showWeeklyReport) {
-      setShowWeeklyReport(false);
-      return true;
-    }
-    if (showPermissionsModal) {
-      setShowPermissionsModal(false);
       return true;
     }
     if (showFeaturesCatalog) {
       setShowFeaturesCatalog(false);
       return true;
     }
-    if (showManageCircles) {
-      setShowManageCircles(false);
-      return true;
-    }
-    if (showCircleSettings) {
-      setShowCircleSettings(false);
-      return true;
-    }
-    if (showProfilePhotoModal) {
-      setShowProfilePhotoModal(false);
-      return true;
-    }
-    if (showAlertsInbox) {
-      setShowAlertsInbox(false);
-      return true;
-    }
-    if (showCreateModal) {
-      setShowCreateModal(false);
-      return true;
-    }
-    if (showJoinModal) {
-      setShowJoinModal(false);
-      return true;
-    }
-    if (showInviteModal) {
-      setShowInviteModal(false);
-      return true;
-    }
     return false;
-  }, [
-    incomingSOS,
-    showTriggerSOS,
-    showDirectChat,
-    showChatModal,
-    showTimelineModal,
-    showCheckInModal,
-    showCreateBubble,
-    showSavePlace,
-    showWeeklyReport,
-    showPermissionsModal,
-    showFeaturesCatalog,
-    showManageCircles,
-    showCircleSettings,
-    showProfilePhotoModal,
-    showAlertsInbox,
-    showCreateModal,
-    showJoinModal,
-    showInviteModal,
-  ]);
+  }, [incomingSOS, showCrashCountdown, showTimelineModal, showFeaturesCatalog]);
 
   // Priority 50: Map Active States (Timeline route, selected member profile, expanded sheet)
   const handleMapStatesBack = useCallback((): boolean => {
@@ -3375,23 +3077,19 @@ export const MapScreen: React.FC<MapScreenProps> = ({
       handleMapDeselect();
       return true;
     }
-    if (isSheetExpanded) {
-      handleCollapseMemberList();
-      return true;
-    }
     return false;
-  }, [activeTimelineRouteUser, effectiveSelectedMember, isSheetExpanded, handleMapDeselect, handleCollapseMemberList]);
+  }, [activeTimelineRouteUser, effectiveSelectedMember, handleMapDeselect]);
 
   // Priority 20: Tab History Navigation
   const handleTabHistoryBack = useCallback((): boolean => {
     if (tabHistoryRef.current.length > 1) {
       tabHistoryRef.current.pop();
-      const prevTab = tabHistoryRef.current[tabHistoryRef.current.length - 1] || 'location';
+      const prevTab = tabHistoryRef.current[tabHistoryRef.current.length - 1] || 'map';
       setActiveNavTab(prevTab);
       return true;
-    } else if (activeNavTab !== 'location') {
-      setActiveNavTab('location');
-      tabHistoryRef.current = ['location'];
+    } else if (activeNavTab !== 'map') {
+      setActiveNavTab('map');
+      tabHistoryRef.current = ['map'];
       return true;
     }
     return false;
@@ -3578,672 +3276,212 @@ export const MapScreen: React.FC<MapScreenProps> = ({
 
       {/* Main Tab Content Viewport */}
       <View style={styles.tabContentContainer}>
-        {/* Base Map (Persistent background for Location tab, non-interactive on full-page tabs) */}
-        <View
-          style={StyleSheet.absoluteFill}
-          pointerEvents={activeNavTab === 'location' ? 'auto' : 'none'}
-        >
-          <MapView
-            ref={mapRef}
+        {activeNavTab === 'map' && (
+          <MapTabView
+            mapRef={mapRef}
             currentUserId={currentUserId}
-            isInCircle={Boolean(selectedCircle || circles.length > 0)}
-            members={selectedCircle && !showSavePlace ? membersList : []}
-            hideMembers={showSavePlace}
-            myPosition={myPosition}
-            mapStyle={activeMapStyle}
-            isDark={isDark}
-            smartConfig={smartConfig || undefined}
-            nicknames={nicknames}
-            selectedMemberId={showSavePlace ? null : (effectiveSelectedMember?.id || focusedMemberId || null)}
-            places={placesList}
-            onPlacePress={handleEditPlace}
-            onMemberPress={handleMapMemberPress}
-            onMapPress={handleMapDeselect}
-            onViewportChange={handleViewportChange}
-            onMapDragStart={handleMapDragStart}
-            onCacheStatsUpdated={setCacheStats}
-            onCacheProgress={handleCacheProgressUpdate}
-            onBearingChange={setMapBearing}
-          />
-        </View>
-
-        {/* ======================================================== */}
-        {/* TAB 1: LOCATION (Unified Map, Sheet, Floating Header, Radar, Controls) */}
-        {/* ======================================================== */}
-        {activeNavTab === 'location' && (
-          <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-
-
-          {/* Active Member Timeline Route Floating Chip */}
-          {activeTimelineRouteUser && (
-            <View style={styles.activeTimelineRouteBanner}>
-              <View style={styles.activeTimelineRouteBadge}>
-                <Ionicons name="git-branch" size={13} color="#FFFFFF" />
-              </View>
-              <Text style={styles.activeTimelineRouteText} numberOfLines={1}>
-                {activeTimelineRouteUser}'s Route
-              </Text>
-              <TouchableOpacity
-                onPress={() => {
-                  setActiveTimelineRouteUser(null);
-                  mapRef.current?.clearTimelineRoute();
-                }}
-                style={styles.activeTimelineRouteClose}
-                activeOpacity={0.7}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <Ionicons name="close" size={16} color="#FFFFFF" />
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {/* Active Ghost Mode Floating Chip */}
-          {membersMap[currentUserId]?.inBubble && (
-            <View
-              style={[
-                styles.activeBubbleFloatingBanner,
-                { top: activeTimelineRouteUser ? 150 : 110 },
-              ]}
-            >
-              <View style={styles.activeBubbleFloatingBadge}>
-                <Text style={{ fontSize: 13 }}>👻</Text>
-              </View>
-              <Text style={styles.activeBubbleFloatingText} numberOfLines={1}>
-                Ghost Mode Active (~{Math.round((membersMap[currentUserId]?.bubbleRadius || 2000) / 1000)}km)
-              </Text>
-              <TouchableOpacity
-                onPress={() => handlePopBubble(membersMap[currentUserId])}
-                style={styles.activeBubbleFloatingBurstBtn}
-                activeOpacity={0.8}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <Ionicons name="close-circle" size={12} color="#FFFFFF" />
-                <Text style={styles.activeBubbleFloatingBurstText}>Turn Off</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-
-
-          {/* Google Maps Style Top-Right Controls: Map Style/Change Button */}
-          {!isSheetExpanded && (
-            <View
-              style={[
-                styles.googleMapsTopRightControls,
-                {
-                  top:
-                    (Platform.OS === 'android'
-                      ? Math.max(insets.top, StatusBar.currentHeight || 36)
-                      : Math.max(insets.top, 44)) +
-                    (!effectiveSelectedMember ? 64 : 10),
-                },
-              ]}
-              pointerEvents="box-none"
-            >
-              {/* Google Maps Map Change / Style Button */}
-              <TouchableOpacity
-                activeOpacity={0.85}
-                onPress={() => {
-                  hapticService.light();
-                  setShowMapStylePicker(true);
-                }}
-                style={[
-                  styles.googleMapsCtrlBtn,
-                  { backgroundColor: colors.card, borderColor: colors.cardBorder },
-                  isGlass && (isDark ? styles.darkGlassShadow : styles.lightGlassShadow),
-                  webGlassPill,
-                ]}
-                accessibilityLabel="Change map style"
-              >
-                <Ionicons name="layers" size={20} color={colors.primary} />
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {/* Solo Floating Map Controls (Locate Me when in 0 groups) */}
-          {!selectedCircle && circles.length === 0 && (
-            <View style={styles.soloMapControlsGroup} pointerEvents="box-none">
-              {/* Locate Me */}
-              <TouchableOpacity
-                activeOpacity={0.85}
-                onPress={handleGoToMyLocation}
-                style={[
-                  styles.circularSoloMapCtrlBtn,
-                  { backgroundColor: colors.card, borderColor: colors.cardBorder },
-                  isGlass && (isDark ? styles.darkGlassShadow : styles.lightGlassShadow),
-                  webGlassPill,
-                ]}
-                accessibilityLabel="Locate my position on map"
-              >
-                <MaterialIcons name="my-location" size={22} color={colors.primary} />
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {/* Empty State Banner (if user is in 0 family groups) */}
-          {!selectedCircle && circles.length === 0 && (
-            <View
-              style={[
-                styles.noCircleCard,
-                {
-                  backgroundColor: colors.card,
-                  borderColor: colors.cardBorder,
-                  shadowColor: isDark ? '#000000' : '#0B1220',
-                },
-                webGlassCard,
-              ]}
-            >
-              {/* Top Row: Icon Badge + Title + Live GPS Chip */}
-              <View style={styles.noCircleHeaderRow}>
-                <View style={[styles.noCircleIconBadge, { backgroundColor: colors.primaryLight }]}>
-                  <Ionicons name="people" size={20} color={colors.primary} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.noCircleTitle, { color: colors.textMain }]} numberOfLines={1}>
-                    Start Your Safety Circle
-                  </Text>
-                  <Text style={[styles.noCircleTagline, { color: colors.textMuted }]} numberOfLines={1}>
-                    Private family &amp; team protection
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  activeOpacity={0.8}
-                  onPress={handleGoToMyLocation}
-                  style={[
-                    styles.noCircleGpsChip,
-                    {
-                      backgroundColor: myPosition ? colors.successSoft : colors.primaryLight,
-                    },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.noCircleGpsDot,
-                      { backgroundColor: myPosition ? colors.success : colors.primary },
-                    ]}
-                  />
-                  <Text
-                    style={[
-                      styles.noCircleGpsText,
-                      { color: myPosition ? colors.success : colors.primary },
-                    ]}
-                  >
-                    {myPosition ? 'GPS Live' : 'Locate'}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-
-              <Text style={[styles.noCircleSubtitle, { color: colors.textSecondary }]}>
-                Create a circle for your family or join an existing one with an invite code to share live locations, place alerts, and SOS.
-              </Text>
-
-              <View style={styles.noCircleActionRow}>
-                <TouchableOpacity
-                  activeOpacity={0.85}
-                  onPress={() => {
-                    hapticService.light();
-                    setShowCreateModal(true);
-                  }}
-                  style={[styles.noCircleBtnPrimary, { backgroundColor: colors.primary }]}
-                >
-                  <Feather name="plus" size={17} color="#FFFFFF" />
-                  <Text style={styles.noCircleBtnPrimaryText}>Create Circle</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  activeOpacity={0.85}
-                  onPress={() => {
-                    hapticService.light();
-                    setShowJoinModal(true);
-                  }}
-                  style={[
-                    styles.noCircleBtnSecondary,
-                    {
-                      backgroundColor: colors.surfaceSubtle,
-                      borderColor: colors.cardBorder,
-                    },
-                  ]}
-                >
-                  <Ionicons name="key-outline" size={16} color={colors.textMain} />
-                  <Text style={[styles.noCircleBtnSecondaryText, { color: colors.textMain }]}>
-                    Join with Code
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          )}
-
-          {/* TAB 1: LOCATION -> Member List Drawer */}
-          {(selectedCircle || isLoadingCircles) && (
-            <BottomDraggableSheet
-              selectedCircle={selectedCircle}
-              members={membersList}
-              savedPlaces={placesList}
-              isLoadingMembers={isLoadingMembers || isLoadingCircles}
-              selectedMember={effectiveSelectedMember}
-              currentUserId={currentUserId}
-              myPosition={myPosition}
-              favoriteMemberIds={favoriteMemberIds}
-              onToggleFavorite={handleToggleFavorite}
-              nicknames={nicknames}
-              onUpdateNickname={handleUpdateNickname}
-              onSelectMember={handleSelectMember}
-              onDeselectMember={handleDeselectMember}
-              onRefreshMember={() => {
-                if (selectedCircle) {
-                  fetchCircleMembers(selectedCircle.id);
-                }
-                showToast('Location refreshed');
-              }}
-              onCenterAll={handleCenterAll}
-              onGoToMyLocation={handleGoToMyLocation}
-              onToggleMapLayers={() => setShowMapStylePicker(true)}
-              onOpenMapStylePicker={() => setShowMapStylePicker(true)}
-              mapBearing={mapBearing}
-              onRotateMap={handleRotateMap}
-              onResetBearing={handleResetBearing}
-              onCheckInTapped={handleCheckIn}
-              onSOSTapped={handleTriggerSOS}
-              onAddPersonTapped={handleAddPerson}
-              onSavePlaceTapped={handleSavePlaceTapped}
-              onCreateBubbleTapped={handleCreateBubbleTapped}
-              onPopBubble={handlePopBubble}
-              onSendLiveReaction={handleSendLiveReaction}
-              onViewWeeklyReport={handleOpenWeeklyReport}
-              onViewSpeeding={handleViewSpeeding}
-              onViewTimeline={handleViewTimeline}
-              onOpenChat={handleOpenChat}
-              onOpenDirectChat={handleOpenDirectChat}
-              onExpandChange={setIsSheetExpanded}
-              onRecenterMember={handleRecenterMember}
-              memberCollapseToPeekTrigger={memberCollapseToPeekKey}
-              memberRestoreHalfTrigger={memberRestoreHalfKey}
-              collapseTrigger={sheetCollapseKey}
-              pullUpTrigger={tabPullUpTriggers.location}
-              onCirclePress={() => setShowManageCircles(true)}
-            />
-          )}
-
-          {/* Top Floating Header */}
-          <TopFloatingHeader
+            circles={circles}
             selectedCircle={selectedCircle}
+            backendUrl={backendWsUrl}
+            members={membersList}
+            isLoadingMembers={isLoadingMembers || isLoadingCircles}
+            isOffline={!isWsConnected}
+            nicknames={nicknames}
+            myPosition={myPosition}
+            activeMapStyle={activeMapStyle}
+            savedPlaces={placesList}
+            isSelfInBubble={Boolean(membersMap[currentUserId]?.inBubble)}
             selectedMember={effectiveSelectedMember}
-            isSheetExpanded={isSheetExpanded}
-            circleMemberCount={membersList.length}
-            isLoading={isLoadingCircles}
-            unreadAlertCount={unreadAlertCount}
-            onCirclePress={() => setShowManageCircles(true)}
-            onChatTapped={() => {
-              setShowChatModal(true);
-              if (selectedCircle) loadMessages(selectedCircle.id);
+            mapViewport={mapViewport}
+            favoriteMemberIds={favoriteMemberIds}
+            activeTimelineRouteUser={activeTimelineRouteUser}
+            onViewportChange={handleViewportChange}
+            onSelectMember={(m) => (m ? handleSelectMember(m) : handleDeselectMember())}
+            onSelectCircle={handleSelectCircle}
+            onCirclePress={() => setActiveNavTab('circle')}
+            onRecenter={handleGoToMyLocation}
+            onSelectMapStyle={handleSelectMapStyle}
+            onTriggerSOS={handleConfirmSOS}
+            onMessageMember={(m) => {
+              setDirectChatPeer(m);
+              directChatPeerRef.current = m;
+              setActiveNavTab('chat');
             }}
-            onAlertsTapped={() => setShowAlertsInbox(true)}
-            onBackFromMember={handleMapDeselect}
-            onRefreshMember={() => {
-              if (selectedCircle) {
-                fetchCircleMembers(selectedCircle.id);
-              }
-              showToast('Location refreshed');
+            onHistoryMember={(m) => handleViewTimeline(m, 'all')}
+            onCheckInMember={(m) => {
+              wsClientRef.current?.sendDirectMessage(
+                m.id,
+                'Checking in — are you safe?',
+                'preset'
+              );
+              showToast(`Check-in request sent to ${nicknames[m.id] || m.fullName}`);
             }}
-            onBackFromMemberList={handleCollapseMemberList}
-            onRefreshMemberList={() => {
-              if (selectedCircle) {
-                fetchCircleMembers(selectedCircle.id);
+            onToggleFavorite={(m) => {
+              handleToggleFavorite(m);
+            }}
+            onShareLocationToMember={(m) => {
+              if (!myPosition) return;
+              const msg = `My current location: ${myPosition.latitude.toFixed(5)}, ${myPosition.longitude.toFixed(5)}`;
+              wsClientRef.current?.sendDirectMessage(m.id, msg, 'location');
+              showToast(`Location sent to ${nicknames[m.id] || m.fullName}`);
+            }}
+            onInvitePress={() => setActiveNavTab('circle')}
+          />
+        )}
+
+        {activeNavTab === 'places' && (
+          <PlacesTabScreen
+            places={placesList}
+            placesLoading={isLoadingPlaces}
+            isOffline={!isWsConnected}
+            myPosition={myPosition}
+            activeMapStyle={activeMapStyle}
+            onSavePlace={handleSavePlace}
+            onUpdatePlace={async (placeId, updates) => {
+              if (!selectedCircle) return;
+              const existing = placesList.find((p) => p.id === placeId);
+              if (!existing) return;
+              const updated = await authService.updatePlace(backendWsUrl, selectedCircle.id, placeId, {
+                name: updates.name ?? existing.name,
+                category: updates.category ?? existing.category,
+                latitude: updates.latitude ?? existing.latitude,
+                longitude: updates.longitude ?? existing.longitude,
+                radiusMeters: updates.radiusMeters ?? existing.radiusMeters ?? 200,
+                notifyOnEnter: updates.notifyOnEnter ?? existing.notifyOnEnter ?? true,
+                notifyOnExit: updates.notifyOnExit ?? existing.notifyOnExit ?? true,
+              });
+              if (updated) {
+                setPlacesList((prev) => prev.map((p) => (p.id === placeId ? { ...p, ...updated } : p)));
               }
-              showToast('Circle members refreshed');
+            }}
+            onDeletePlace={handleDeletePlace}
+          />
+        )}
+
+        {activeNavTab === 'drive' && (
+          <DrivingTabScreen
+            members={membersList}
+            currentUserId={currentUserId}
+            selectedCircleId={selectedCircle?.id}
+            backendUrl={backendWsUrl}
+            isOffline={!isWsConnected}
+            onReplayTripOnMap={(trip) => {
+              setActiveNavTab('map');
+              mapRef.current?.showRouteReplay(trip.routeCoordinates || trip.route, '#1D4ED8');
+              showToast(`Replaying route: ${trip.endAddress || 'Drive'}`);
             }}
           />
+        )}
 
-          {/* Dynamic Member Edge Radar (Shown on main map and half-screen profile details; only hidden when expanded to top or adding place) */}
-          {selectedCircle && !showSavePlace && (
-            <DynamicMemberRadar
-              members={membersList}
-              currentUserId={currentUserId}
-              viewport={mapViewport}
-              userLocation={myPosition}
-              favoriteMemberIds={favoriteMemberIds}
-              nicknames={nicknames}
-              selectedMemberId={effectiveSelectedMember?.id || focusedMemberId || null}
-              isSheetExpanded={isSheetExpanded}
-              onSelectMember={handleRadarMemberPress}
-            />
-          )}
-        </View>
-      )}
+        {activeNavTab === 'chat' && (
+          <ChatTabScreen
+            currentUserId={currentUserId}
+            circleName={selectedCircle?.name || 'Family Circle'}
+            members={membersList}
+            nicknames={nicknames}
+            groupMessages={chatMessages}
+            directMessages={directMessages}
+            groupTypingUsers={groupTypingUsers}
+            directTypingPeerIds={directChatPeer && isDirectPeerTyping ? { [directChatPeer.id]: true } : {}}
+            unreadGroupCount={unreadGroupCount}
+            unreadDirectCounts={unreadDirectCounts}
+            isOffline={!isWsConnected}
+            initialPeerId={directChatPeer?.id || null}
+            onMarkThreadRead={(threadId) => {
+              if (threadId === 'group') {
+                setUnreadGroupCount(0);
+              } else {
+                setUnreadDirectCounts((prev) => {
+                  const next = { ...prev };
+                  delete next[threadId];
+                  return next;
+                });
+              }
+            }}
+            onSendGroupMessage={handleSendChatMessage}
+            onSendDirectMessage={async (recipientId, content, messageType = 'text') => {
+              const target = membersList.find((m) => m.id === recipientId) || null;
+              if (target) {
+                setDirectChatPeer(target);
+                directChatPeerRef.current = target;
+              }
+              if (selectedCircle) {
+                wsClientRef.current?.sendDirectMessage(recipientId, content, messageType);
+              }
+            }}
+            onShareLocation={(recipientId) => {
+              if (!myPosition) return;
+              const msg = `My current location: ${myPosition.latitude.toFixed(5)}, ${myPosition.longitude.toFixed(5)}`;
+              if (recipientId) {
+                wsClientRef.current?.sendDirectMessage(recipientId, msg, 'location');
+              } else {
+                handleSendChatMessage(msg, 'location');
+              }
+              showToast('Location shared in chat');
+            }}
+            onGroupTyping={handleGroupTypingStatus}
+            onDirectTyping={(recipientId, isTyping) => {
+              if (selectedCircle) {
+                wsClientRef.current?.sendDirectTypingStatus(recipientId, isTyping, displayName);
+              }
+            }}
+          />
+        )}
 
-      {/* ======================================================== */}
-      {/* TAB 2: DRIVING & VEHICLE SAFETY (Full Page Screen)       */}
-      {/* ======================================================== */}
-      {activeNavTab === 'driving' && (
-        <DrivingTabScreen
-          members={membersList}
-          currentUserId={currentUserId}
-          selectedCircleId={selectedCircle?.id}
-          backendUrl={backendWsUrl}
-          onReplayTripOnMap={(trip) => {
-            setActiveNavTab('location');
-            mapRef.current?.showRouteReplay(trip.routeCoordinates, '#4F46E5');
-            showToast(`Replaying route: ${trip.startAddress || 'Drive'} ➔ ${trip.endAddress || 'Destination'}`);
-          }}
-          onViewTimeline={(member, filter) => {
-            const target =
-              member ||
-              membersList.find((m) => m.id === currentUserId) ||
-              membersList[0] || {
-                id: currentUserId,
-                fullName: displayName || 'You',
-                batteryLevel: 100,
-                isMoving: false,
-              };
-            handleViewTimeline(target as MemberData, filter || 'all');
-          }}
-        />
-      )}
-
-      {/* ======================================================== */}
-      {/* TAB 3: SAFETY CENTER & PLACES (Full Page Screen)         */}
-      {/* ======================================================== */}
-      {activeNavTab === 'safety' && (
-        <SafetyTabScreen
-          places={placesList}
-          placesLoading={isLoadingPlaces}
-          members={membersList}
-          currentUserId={currentUserId}
-          onTriggerSOS={handleTriggerSOS}
-          onOpenAlertsHistory={() => setShowAlertsInbox(true)}
-          unreadAlertCount={unreadAlertCount}
-          onOpenSavePlace={() => {
-            setSavePlaceMember(null);
-            setEditingPlace(null);
-            setShowSavePlace(true);
-          }}
-          onDeletePlace={handleDeletePlace}
-          onEditPlace={handleEditPlace}
-          onViewTimeline={(filter) => {
-            const selfOrFirst =
-              membersList.find((m) => m.id === currentUserId) ||
-              membersList[0] || {
-                id: currentUserId,
-                fullName: displayName || 'You',
-                batteryLevel: 100,
-                isMoving: false,
-              };
-            handleViewTimeline(selfOrFirst as MemberData, filter || 'all');
-          }}
-        />
-      )}
-
-
-
-      {/* ======================================================== */}
-      {/* TAB 4: SETTINGS & USER PREFERENCES                        */}
-      {/* ======================================================== */}
-      {activeNavTab === 'settings' && (
-        <SettingsTabScreen
-          currentUserId={currentUserId}
-          currentUserName={displayName}
-          currentUserEmail={authService.getSession()?.email}
-          currentUserPhone={authService.getUserPhone()}
-          currentUserAvatar={currentUserAvatar}
-          activeMapStyle={activeMapStyle}
-          backendUrl={backendWsUrl}
-          circles={circles}
-          selectedCircle={selectedCircle}
-          activeThemeId={themeId}
-          onUpdateName={handleUpdateName}
-          onSaveAvatar={handleSaveAvatar}
-          onSelectMapStyle={handleSelectMapStyle}
-          onSelectTheme={(id) => setTheme(id)}
-          onSelectCircle={(c) => handleSelectCircle(c)}
-          onCreateCirclePayload={handleCreateCircle}
-          onJoinCircleCode={handleJoinCircle}
-          onInviteMembers={handleAddPerson}
-          onRenameCircle={(newName) => selectedCircle && handleRenameCircle(selectedCircle.id, newName)}
-          onLeaveCircle={() => selectedCircle && handleLeaveCircle(selectedCircle.id)}
-          onDeleteCircle={() => { if (selectedCircle) handleDeleteCircle(selectedCircle.id); }}
-          onOpenCircleSettings={() => setShowCircleSettings(true)}
-          members={membersList}
-          isLoadingMembers={isLoadingMembers}
-          nicknames={nicknames}
-          places={placesList}
-          currentLocation={myPosition}
-          onUpdateNickname={handleUpdateNickname}
-          onUpdateMemberRole={handleUpdateMemberRole}
-          onRemoveMember={handleRemoveMember}
-          onAddPlace={handleSavePlace}
-          onDeletePlace={handleDeletePlace}
-          onRegenerateInviteCode={(newCode) => {
-            setSelectedCircle((prev) => (prev ? { ...prev, inviteCode: newCode } : prev));
-            setCircles((prev) =>
-              prev.map((c) => (c.id === selectedCircle?.id ? { ...c, inviteCode: newCode } : c))
-            );
-          }}
-          onOpenFeaturesCatalog={() => setShowFeaturesCatalog(true)}
-          onRequestPermissions={() => setShowPermissionsModal(true)}
-          cacheStats={cacheStats}
-          frequentLocations={frequentLocations}
-          cacheProgress={cacheProgress}
-          isCaching={isCachingTiles}
-          onCacheAllFrequent={handleCacheAllFrequent}
-          onCacheCurrentView={handleCacheCurrentView}
-          onClearCache={handleClearTileCache}
-          onTriggerFeature={handleTriggerFeature}
-          onSignOut={onSignOut}
-          onServerChanged={onServerChanged}
-          onSubViewChange={setIsSettingsSubView}
-          onDistancePreferencesChanged={(prefs) => {
-            if (selectedCircle?.id) {
-              const metaUnit = prefs.unit === 'imperial' ? 'miles' : 'km';
-              circleCustomizationService.saveCircleMeta(selectedCircle.id, {
-                distanceUnit: metaUnit,
-              }).catch(() => {});
-            }
-          }}
-        />
-      )}
+        {activeNavTab === 'circle' && (
+          <CircleTabScreen
+            currentUserId={currentUserId}
+            currentUserName={displayName}
+            currentUserAvatar={currentUserAvatar}
+            circles={circles}
+            selectedCircle={selectedCircle}
+            members={membersList}
+            nicknames={nicknames}
+            isSelfInBubble={Boolean(membersMap[currentUserId]?.inBubble)}
+            isOffline={!isWsConnected}
+            onSelectCircle={handleSelectCircle}
+            onCreateCircle={async (name) => {
+              await handleCreateCircle({ name, circleType: 'family', badgeEmoji: '', distanceUnit: 'km' });
+            }}
+            onJoinCircle={handleJoinCircle}
+            onUpdateMemberRole={async (memberId, role) => {
+              handleUpdateMemberRole(memberId, role);
+            }}
+            onRemoveMember={async (memberId) => {
+              handleRemoveMember(memberId);
+            }}
+            onToggleGhostMode={async (enabled, durationMinutes = 60) => {
+              if (enabled) {
+                await handleConfirmBubble(2000, durationMinutes || 1440);
+              } else {
+                const self = membersMap[currentUserId];
+                if (self) handlePopBubble(self);
+              }
+            }}
+            onDeleteHistory={async () => {
+              showToast('Location history deleted.');
+            }}
+            onUpdateNickname={async (memberId, nickname) => {
+              handleUpdateNickname(memberId, nickname);
+            }}
+            onUpdateAvatar={async (uri) => {
+              handleSaveAvatar(uri);
+            }}
+            onUpdateName={handleUpdateName}
+            onRenameCircle={async (newName) => {
+              if (selectedCircle) await handleRenameCircle(selectedCircle.id, newName);
+            }}
+            onLeaveCircle={async () => {
+              if (selectedCircle) await handleLeaveCircle(selectedCircle.id);
+            }}
+            onDeleteCircle={async () => {
+              if (selectedCircle) await handleDeleteCircle(selectedCircle.id);
+            }}
+            onOpenFeaturesCatalog={() => setShowFeaturesCatalog(true)}
+            onSignOut={onSignOut}
+          />
+        )}
       </View>
-
-      {/* Permanent Bottom Nav Bar (Location, Driving, Safety, Membership) */}
-      {!hideBottomBar && !isAnySubViewOrModalOpen && !selectedMember && (
-        <BottomNavBar
-          activeTab={activeNavTab}
-          onSelectTab={handleNavTabSelect}
-        />
-      )}
-
-      {/* ======================================================== */}
-      {/* ALL MODALS & DIALOGS                                     */}
-      {/* ======================================================== */}
-
-      {/* Circle Settings */}
-      <CircleSettingsModal
-        visible={showCircleSettings}
-        circle={selectedCircle}
-        currentUserId={currentUserId}
-        members={membersList}
-        isLoadingMembers={isLoadingMembers}
-        nicknames={nicknames}
-        places={placesList}
-        currentLocation={myPosition}
-        mapStyle={activeMapStyle}
-        backendUrl={backendWsUrl}
-        wsClient={wsClientRef.current}
-        onClose={() => setShowCircleSettings(false)}
-        onRenameCircle={(newName) => selectedCircle && handleRenameCircle(selectedCircle.id, newName)}
-        onAddPeople={() => {
-          setShowCircleSettings(false);
-          handleAddPerson();
-        }}
-        onLeaveCircle={() => {
-          setShowCircleSettings(false);
-          if (selectedCircle) handleLeaveCircle(selectedCircle.id);
-        }}
-        onDeleteCircle={() => {
-          setShowCircleSettings(false);
-          if (selectedCircle) handleDeleteCircle(selectedCircle.id);
-        }}
-        onEditProfilePhoto={() => {
-          setShowProfilePhotoModal(true);
-        }}
-        onUpdateNickname={handleUpdateNickname}
-        onUpdateMemberRole={handleUpdateMemberRole}
-        onRemoveMember={handleRemoveMember}
-        onAddPlace={handleSavePlace}
-        onDeletePlace={handleDeletePlace}
-        onRegenerateInviteCode={(newCode) => {
-          setSelectedCircle((prev) => (prev ? { ...prev, inviteCode: newCode } : prev));
-          setCircles((prev) =>
-            prev.map((c) => (c.id === selectedCircle?.id ? { ...c, inviteCode: newCode } : c))
-          );
-        }}
-      />
-
-      {/* Profile Photo Modal (Custom Upload / Camera Roll or Optional Initials) */}
-      <ProfilePhotoModal
-        visible={showProfilePhotoModal}
-        currentName={displayName}
-        currentAvatarUrl={currentUserAvatar}
-        onClose={() => setShowProfilePhotoModal(false)}
-        onSaveAvatar={handleSaveAvatar}
-      />
-
-      {/* Alerts Inbox Modal (Real circle events, geofence, SOS, check-in) */}
-      <AlertsInboxModal
-        visible={showAlertsInbox}
-        circleName={selectedCircle?.name || 'Your Circle'}
-        alerts={alertsList}
-        loading={isLoadingAlerts}
-        onClose={() => {
-          setShowAlertsInbox(false);
-          setUnreadAlertCount(0);
-        }}
-        onViewReport={() => {
-          setShowAlertsInbox(false);
-          if (membersList.length > 0) {
-            handleOpenWeeklyReport(membersList[0]);
-          }
-        }}
-      />
-
-      {/* Weekly Drive Report Modal */}
-      <WeeklyDriveReportModal
-        visible={showWeeklyReport}
-        onClose={() => setShowWeeklyReport(false)}
-        memberName={reportMember?.fullName || displayName}
-        reportData={driverReportData}
-        loading={isLoadingDriverReport}
-        onReplayTrip={(trip) => {
-          setShowWeeklyReport(false);
-          setActiveNavTab('location');
-          mapRef.current?.showRouteReplay(trip.routeCoordinates, '#4F46E5');
-          showToast(`Replaying drive route on map`);
-        }}
-      />
-
-
-      {/* Check In Modal */}
-      <CheckInModal
-        visible={showCheckInModal}
-        onClose={handleCloseCheckIn}
-        myPosition={myPosition}
-        savedPlaces={placesList}
-        onConfirmCheckIn={handleConfirmCheckIn}
-      />
-
-      {/* Create Privacy Bubble Modal with Real-time Map Slider Preview */}
-      <CreateBubbleModal
-        visible={showCreateBubble}
-        onClose={handleCloseBubble}
-        onRadiusChange={handleBubbleRadiusChange}
-        onConfirmBubble={handleConfirmBubble}
-        currentUserId={currentUserId}
-        targetMember={bubbleMember || membersList.find((m) => m.id === currentUserId) || null}
-        myPosition={myPosition}
-        mapStyle={activeMapStyle}
-      />
-
-      {/* Save Place Geofence Modal */}
-      <SavePlaceModal
-        visible={showSavePlace}
-        onClose={() => {
-          handleCloseSavePlace();
-          setEditingPlace(null);
-        }}
-        initialAddress={editingPlace?.address || savePlaceMember?.resolvedAddress || ''}
-        latitude={editingPlace?.latitude || savePlaceMember?.latitude || myPosition?.latitude || 12.9095}
-        longitude={editingPlace?.longitude || savePlaceMember?.longitude || myPosition?.longitude || 77.6753}
-        myPosition={myPosition}
-        currentUserId={currentUserId}
-        mapStyle={activeMapStyle}
-        editingPlace={editingPlace}
-        onSavePlace={editingPlace ? handleUpdatePlace : handleSavePlace}
-      />
-
-      {/* Manage Circles Modal */}
-      <ManageCirclesModal
-        visible={showManageCircles}
-        circles={circles}
-        isLoadingCircles={isLoadingCircles}
-        selectedCircle={selectedCircle}
-        currentUserId={currentUserId}
-        onClose={() => setShowManageCircles(false)}
-        onSelectCircle={handleSelectCircle}
-        onCreateNewPress={() => setShowCreateModal(true)}
-        onJoinPress={() => setShowJoinModal(true)}
-        onRenameCircle={handleRenameCircle}
-        onLeaveCircle={handleLeaveCircle}
-        onDeleteCircle={handleDeleteCircle}
-        onOpenCircleSettings={() => {
-          setShowManageCircles(false);
-          setShowCircleSettings(true);
-        }}
-      />
-
-      <CreateCircleModal
-        visible={showCreateModal}
-        onClose={() => setShowCreateModal(false)}
-        onCreate={handleCreateCircle}
-      />
-
-      <JoinCircleModal
-        visible={showJoinModal}
-        onClose={() => setShowJoinModal(false)}
-        onJoin={handleJoinCircle}
-      />
-
-      {selectedCircle && (
-        <InviteMemberModal
-          visible={showInviteModal}
-          circle={selectedCircle}
-          onClose={() => setShowInviteModal(false)}
-          isAdmin={isCurrentUserAdminOrOwner}
-          invitePolicyAdminsOnly={selectedCircleMeta?.invitePolicyAdminsOnly}
-        />
-      )}
-
-
-      <PermissionsModal
-        visible={showPermissionsModal}
-        onClose={() => {
-          backgroundLocationService.dismissPermissionsPromptForSession();
-          setShowPermissionsModal(false);
-        }}
-        onPermissionsGranted={async () => {
-          backgroundLocationService.startTracking();
-          try {
-            const loc = await Location.getCurrentPositionAsync({
-              accuracy: Location.Accuracy.Balanced,
-            });
-            const pos = {
-              latitude: loc.coords.latitude,
-              longitude: loc.coords.longitude,
-              heading: loc.coords.heading || 0,
-            };
-            setMyPosition(pos);
-            mapRef.current?.animateToPosition(pos.latitude, pos.longitude, 14.8);
-          } catch (_) {}
-          showToast('24/7 Family Protection & Timeline Active');
-        }}
-      />
 
       <FeaturesCatalogModal
         visible={showFeaturesCatalog}
@@ -4251,17 +3489,28 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         onTriggerFeature={handleTriggerFeature}
       />
 
-      <TriggerSOSModal
-        visible={showTriggerSOS}
-        onCancel={() => setShowTriggerSOS(false)}
-        onConfirm={handleConfirmSOS}
-        circleMembers={membersList}
-        nicknames={nicknames}
-        currentUserId={currentUserId}
-        placeName={currentSosPlaceName}
-        address={currentSosAddress}
-        latitude={myPosition?.latitude ?? membersMap[currentUserId]?.latitude ?? null}
-        longitude={myPosition?.longitude ?? membersMap[currentUserId]?.longitude ?? null}
+      <SenderSOSScreen
+        visible={myActiveSOS}
+        memberCount={Math.max(0, membersList.length - 1)}
+        isSirenPlaying={isSirenPlaying}
+        onToggleSiren={() => {
+          if (isSirenPlaying) sirenService.stopSiren();
+          else sirenService.playSiren();
+        }}
+        onResolveSOS={handleResolveSOS}
+      />
+
+      <ReceiverSOSScreen
+        alert={incomingSOS}
+        isSirenPlaying={isSirenPlaying}
+        onToggleSiren={() => {
+          if (isSirenPlaying) sirenService.stopSiren();
+          else sirenService.playSiren();
+        }}
+        onDismiss={() => {
+          sirenService.stopSiren();
+          setIncomingSOS(null);
+        }}
       />
 
       <CrashCountdownModal
@@ -4282,100 +3531,27 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         }}
       />
 
-      <IncomingSOSAlertModal
-        alert={incomingSOS}
-        victimMember={incomingSOS ? (membersMap[incomingSOS.userId] || membersList.find((m) => m.id === incomingSOS.userId) || null) : null}
-        nicknames={nicknames}
-        onDismiss={() => {
-          sirenService.stopSiren();
-          setIncomingSOS(null);
-        }}
-        onTrackNow={(lat, lng) => {
-          sirenService.stopSiren();
-          setIncomingSOS(null);
-          setActiveNavTab('location');
-          mapRef.current?.animateToPosition(lat, lng, 17);
-        }}
-      />
-
-      <GroupChatModal
-        visible={showChatModal}
-        circle={selectedCircle}
-        currentUserId={currentUserId}
-        messages={chatMessages}
-        loadingMessages={isLoadingMessages}
-        typingUsers={Object.values(groupTypingUsers)}
-        speed={membersMap[currentUserId]?.speed ?? 0}
-        movementState={
-          (membersMap[currentUserId]?.speed ?? 0) > 15
-            ? 'driving'
-            : membersMap[currentUserId]?.isStationary
-            ? 'stationary'
-            : 'walking'
-        }
-        onClose={() => {
-          setShowChatModal(false);
-          handleGroupTypingStatus(false);
-        }}
-        onSendMessage={handleSendChatMessage}
-        onTypingStatus={handleGroupTypingStatus}
-      />
-
-      <DirectChatModal
-        visible={showDirectChat}
-        peer={directChatPeer}
-        currentUserId={currentUserId}
-        messages={directMessages}
-        loadingMessages={isLoadingDirectMessages}
-        isPeerTyping={isDirectPeerTyping}
-        speed={membersMap[currentUserId]?.speed ?? 0}
-        movementState={
-          (membersMap[currentUserId]?.speed ?? 0) > 15
-            ? 'driving'
-            : membersMap[currentUserId]?.isStationary
-            ? 'stationary'
-            : 'walking'
-        }
-        onClose={() => {
-          handleDirectTypingStatus(false);
-          setShowDirectChat(false);
-          setDirectChatPeer(null);
-          directChatPeerRef.current = null;
-          setIsDirectPeerTyping(false);
-          if (directTypingTimerRef.current) {
-            clearTimeout(directTypingTimerRef.current);
-            directTypingTimerRef.current = null;
-          }
-        }}
-        onSendMessage={handleSendDirectMessage}
-        onTypingStatus={handleDirectTypingStatus}
-      />
-
-      <MemberTimelineModal
+      <TimelineScreen
         visible={showTimelineModal}
         member={timelineMember}
-        circleId={selectedCircle?.id || null}
-        currentUserId={currentUserId}
+        circleId={selectedCircle?.id}
         backendUrl={backendWsUrl}
         initialFilter={timelineInitialFilter}
         onClose={() => {
           setShowTimelineModal(false);
           setTimelineMember(null);
         }}
-        onShowOnMap={(lat, lng) => {
-          setShowTimelineModal(false);
-          setActiveNavTab('location');
+        onSelectLocation={(lat, lng) => {
+          setActiveNavTab('map');
           mapRef.current?.animateToPosition(lat, lng, 17);
         }}
-        onShowFullTimelineOnMap={(data) => {
-          setShowTimelineModal(false);
-          setActiveTimelineRouteUser(timelineMember?.fullName || 'Member');
-          setActiveNavTab('location');
-          mapRef.current?.showTimelineRoute(data);
+        onReplayTrip={(trip) => {
+          setActiveNavTab('map');
+          mapRef.current?.showRouteReplay(trip?.routeCoordinates || trip?.route, '#1D4ED8');
+          showToast('Replaying trip route on map');
         }}
       />
 
-      {/* Floating In-App Push Notification Banner */}
       <InAppPushBanner
         onNotificationPress={(notif) => {
           handleOpenNotificationTarget({
@@ -4387,77 +3563,19 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         }}
       />
 
-      {/* Active Outgoing Emergency SOS Floating Banner (Sender View) */}
-      {myActiveSOS && (
-        <View style={[styles.activeSOSBanner, { top: Math.max(insets.top + 8, 20) }]}>
-          <View style={styles.activeSOSPulseDot} />
-          <View style={{ flex: 1, marginRight: 8 }}>
-            <Text style={styles.activeSOSTitle}>EMERGENCY SOS ACTIVE</Text>
-            <Text style={styles.activeSOSSub} numberOfLines={1}>
-              Transmitting live GPS coordinates to family circle
-            </Text>
-          </View>
-          <TouchableOpacity
-            activeOpacity={0.8}
-            style={styles.activeSOSCallBtn}
-            onPress={() => {
-              Linking.openURL('tel:112').catch(() => {
-                Alert.alert('Emergency Dispatch', 'Dialing 112 / 911...');
-              });
-            }}
-          >
-            <Ionicons name="call" size={13} color="#FFFFFF" />
-            <Text style={styles.activeSOSCallText}>112</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            activeOpacity={0.8}
-            style={styles.activeSOSResolveBtn}
-            onPress={handleResolveSOS}
-          >
-            <Ionicons name="checkmark-circle" size={15} color="#15803D" />
-            <Text style={styles.activeSOSResolveText}>I'M SAFE</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-    </View>
-
-      {/* Google Maps-style Floating App Update Banner — shown only when proper conditions are matched */}
       <AppUpdateBanner
         screenConditionMatched={
-          activeNavTab === 'location' &&
-          !isSheetExpanded &&
+          activeNavTab === 'map' &&
           !effectiveSelectedMember &&
-          !showChatModal &&
-          !showManageCircles &&
           !showFeaturesCatalog &&
-          !showMapStylePicker &&
-          !showSavePlace &&
-          !showCheckInModal &&
-          !showCreateModal &&
-          !showJoinModal &&
-          !showInviteModal &&
-          !showCircleSettings &&
-          !showAlertsInbox &&
-          !showWeeklyReport &&
-          !showCreateBubble &&
-          !showProfilePhotoModal &&
-          !showTriggerSOS &&
           !showCrashCountdown &&
           !myActiveSOS &&
           !incomingSOS
         }
       />
 
-      {/* Google Maps-style Map Type Picker */}
-      <MapStylePickerModal
-        visible={showMapStylePicker}
-        activeStyle={activeMapStyle}
-        onSelectStyle={handleSelectMapStyle}
-        onClose={() => setShowMapStylePicker(false)}
-      />
-
-      {/* Modern In-App Update Modal */}
       <AppUpdateModal />
+    </View>
     </>
   );
 };

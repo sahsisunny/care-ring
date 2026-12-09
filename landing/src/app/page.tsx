@@ -100,11 +100,11 @@ export default function HomePage() {
 
           <h1 className="hero-main-title">
             Know they&apos;re safe.{' '}
-            <span className="title-gradient-accent">Simple, private &amp; free forever.</span>
+            <span className="title-gradient-accent">Effortless for every generation.</span>
           </h1>
 
           <p className="hero-main-desc">
-            Real-time family GPS radar, automatic vehicular crash detection, and smart safe place alerts. Zero monthly subscriptions, zero ads, and strictly zero location selling.
+            A calm, privacy-first family safety app built for teens, parents, and grandparents. Live map, 3-step Places alerts, unified family chat, driving safety scores, Simple Mode, and accident-proof 3-second SOS — free forever with zero ads.
           </p>
 
           {/* Primary Action Buttons */}

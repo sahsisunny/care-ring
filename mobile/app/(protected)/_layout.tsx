@@ -5,6 +5,8 @@ import { serverConfigService } from '../../src/services/ServerConfigService';
 import { backgroundLocationService } from '../../src/services/BackgroundLocationService';
 import { getBackendWsUrl } from '../../src/services/backendUrl';
 
+export type MainTabId = 'map' | 'places' | 'drive' | 'chat' | 'circle';
+
 interface MapSessionContextValue {
   session: UserSession;
   backendWsUrl: string;
@@ -12,10 +14,12 @@ interface MapSessionContextValue {
   setIsTabBarHidden: (hidden: boolean) => void;
   onSignOut: () => void;
   onServerChanged: (newUrl: string) => void;
-  activeNavTab: 'location' | 'driving' | 'safety' | 'settings';
-  setActiveNavTab: (tab: 'location' | 'driving' | 'safety' | 'settings') => void;
-  tabPressCounter: Record<'location' | 'driving' | 'safety' | 'settings', number>;
-  triggerTabPress: (tab: 'location' | 'driving' | 'safety' | 'settings') => void;
+  activeNavTab: MainTabId;
+  setActiveNavTab: (tab: MainTabId) => void;
+  tabPressCounter: Record<MainTabId, number>;
+  triggerTabPress: (tab: MainTabId) => void;
+  unreadChatCount: number;
+  setUnreadChatCount: (count: number) => void;
 }
 
 const MapSessionContext = createContext<MapSessionContextValue | null>(null);
@@ -33,28 +37,23 @@ export default function ProtectedLayout() {
     serverConfigService.getActiveWsUrl() || getBackendWsUrl()
   );
   const [isTabBarHidden, setIsTabBarHidden] = useState(false);
-  const [activeNavTab, setActiveNavTab] = useState<
-    'location' | 'driving' | 'safety' | 'settings'
-  >('location');
-  const [tabPressCounter, setTabPressCounter] = useState<
-    Record<'location' | 'driving' | 'safety' | 'settings', number>
-  >({
-    location: 0,
-    driving: 0,
-    safety: 0,
-    settings: 0,
+  const [activeNavTab, setActiveNavTab] = useState<MainTabId>('map');
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [tabPressCounter, setTabPressCounter] = useState<Record<MainTabId, number>>({
+    map: 0,
+    places: 0,
+    drive: 0,
+    chat: 0,
+    circle: 0,
   });
 
-  const triggerTabPress = React.useCallback(
-    (tab: 'location' | 'driving' | 'safety' | 'settings') => {
-      setActiveNavTab(tab);
-      setTabPressCounter((prev) => ({
-        ...prev,
-        [tab]: prev[tab] + 1,
-      }));
-    },
-    []
-  );
+  const triggerTabPress = React.useCallback((tab: MainTabId) => {
+    setActiveNavTab(tab);
+    setTabPressCounter((prev) => ({
+      ...prev,
+      [tab]: prev[tab] + 1,
+    }));
+  }, []);
 
   useEffect(() => {
     const currentSession = authService.getSession();
@@ -114,6 +113,8 @@ export default function ProtectedLayout() {
         setActiveNavTab,
         tabPressCounter,
         triggerTabPress,
+        unreadChatCount,
+        setUnreadChatCount,
       }}
     >
       <Slot />

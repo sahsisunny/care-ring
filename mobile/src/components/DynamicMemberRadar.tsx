@@ -1,15 +1,15 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { View, StyleSheet, TouchableOpacity, Text, Platform } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { BlurView } from 'expo-blur';
 import { MemberData, getUnifiedMemberStatus } from '../models/Member';
-import { Avatar } from './Avatar';
+import { AnimatedActivityIcon, Avatar, Icon } from '../ui';
 import { useTheme } from '../theme/ThemeContext';
+import { BorderRadius, Shadows, Spacing } from '../theme/layout';
 import {
   calculateBearing,
   calculateDistanceMeters,
   getMemberDistanceDisplay,
   formatCompactDistance,
-  formatSpeed,
   NEARBY_THRESHOLD_METERS,
 } from '../utils/distance';
 import {
@@ -17,7 +17,6 @@ import {
   DistancePreferences,
 } from '../services/DistancePreferencesService';
 import { MapViewportInfo } from './MapView';
-import { getMovementActivity, MovementActivityInfo } from '../models/MovementActivity';
 import { hapticService } from '../services/HapticService';
 
 interface DynamicMemberRadarProps {
@@ -38,16 +37,19 @@ interface BeaconData {
   bearing: number;
   distanceMeters: number;
   distanceFormatted: string;
-  detailText?: string;
-  activity?: MovementActivityInfo;
   isMoving: boolean;
+  activityType?: string;
   isLowBattery: boolean;
+  isFavorite: boolean;
 }
 
-function isCoordInsideBounds(lat: number, lng: number, bounds: MapViewportInfo['bounds']): boolean {
-  const latMargin = Math.abs(bounds.north - bounds.south) * 0.03;
-  const lngMargin = Math.abs(bounds.east - bounds.west) * 0.03;
-
+function isCoordInsideBounds(
+  lat: number,
+  lng: number,
+  bounds: MapViewportInfo['bounds']
+): boolean {
+  const latMargin = Math.abs(bounds.north - bounds.south) * 0.04;
+  const lngMargin = Math.abs(bounds.east - bounds.west) * 0.04;
   return (
     lat <= bounds.north - latMargin &&
     lat >= bounds.south + latMargin &&
@@ -68,58 +70,36 @@ const DynamicMemberRadarInner: React.FC<DynamicMemberRadarProps> = ({
   onSelectMember,
 }) => {
   const { colors, isDark } = useTheme();
-
-  const [distancePrefs, setDistancePrefs] = useState<DistancePreferences>(
+  const [distancePrefs, setDistancePrefs] = useState<DistancePreferences>(() =>
     distancePreferencesService.getPreferencesSync()
   );
 
   useEffect(() => {
-    const unsub = distancePreferencesService.subscribe((prefs) => {
-      setDistancePrefs(prefs);
-    });
-    return unsub;
+    return distancePreferencesService.subscribe(setDistancePrefs);
   }, []);
 
   const { leftBeacons, rightBeacons } = useMemo(() => {
-    // Show radar beacons ONLY for members added to the Favorites section
-    if (
-      isSheetExpanded ||
-      !viewport ||
-      !viewport.center ||
-      !viewport.bounds ||
-      !favoriteMemberIds ||
-      favoriteMemberIds.length === 0
-    ) {
+    if (isSheetExpanded || !viewport?.center || !viewport?.bounds) {
       return { leftBeacons: [], rightBeacons: [] };
     }
 
     const { center, bounds } = viewport;
-    const centerLat = center.lat;
-    const centerLng = center.lng;
-
     const selfLat =
       userLocation?.latitude ||
       members.find((m) => m.id === currentUserId)?.latitude ||
-      centerLat;
+      center.lat;
     const selfLng =
       userLocation?.longitude ||
       members.find((m) => m.id === currentUserId)?.longitude ||
-      centerLng;
+      center.lng;
 
     const candidates: BeaconData[] = [];
 
     for (const m of members) {
-      if (m.id === currentUserId || !favoriteMemberIds.includes(m.id)) {
-        continue;
-      }
-      if (!m.latitude || !m.longitude) {
-        continue;
-      }
-      if (isCoordInsideBounds(m.latitude, m.longitude, bounds)) {
-        continue;
-      }
+      if (m.id === currentUserId || !m.latitude || !m.longitude) continue;
+      if (isCoordInsideBounds(m.latitude, m.longitude, bounds)) continue;
 
-      const bearing = calculateBearing(centerLat, centerLng, m.latitude, m.longitude);
+      const bearing = calculateBearing(center.lat, center.lng, m.latitude, m.longitude);
       const distInfo = getMemberDistanceDisplay(
         selfLat,
         selfLng,
@@ -131,55 +111,41 @@ const DynamicMemberRadarInner: React.FC<DynamicMemberRadarProps> = ({
         distInfo?.rawMeters ||
         calculateDistanceMeters(selfLat, selfLng, m.latitude, m.longitude);
       const distanceFormatted =
-        distInfo?.compactDistance || formatCompactDistance(distanceMeters, distancePrefs.unit);
-
-      const side: 'left' | 'right' = bearing >= 180 && bearing < 360 ? 'left' : 'right';
+        distInfo?.compactDistance ||
+        formatCompactDistance(distanceMeters, distancePrefs.unit);
 
       const unified = getUnifiedMemberStatus(m, {
-        isSelf: m.id === currentUserId,
+        isSelf: false,
         unit: distancePrefs.unit,
       });
-      const isMoving = unified.isMoving;
-      const activity = unified.activity || undefined;
-      const isLowBattery = typeof m.batteryLevel === 'number' && m.batteryLevel <= 20;
-
-      let detailText: string | undefined;
-      if (isMoving) {
-        detailText = unified.shortLabel;
-      } else if (isLowBattery) {
-        detailText = `${m.batteryLevel}%`;
-      }
 
       candidates.push({
         member: m,
-        side,
+        side: bearing >= 180 && bearing < 360 ? 'left' : 'right',
         bearing,
         distanceMeters,
         distanceFormatted:
           distanceMeters <= NEARBY_THRESHOLD_METERS ? 'Nearby' : distanceFormatted,
-        detailText,
-        activity,
-        isMoving,
-        isLowBattery,
+        isMoving: unified.isMoving,
+        activityType: unified.activity?.type || m.activityType,
+        isLowBattery: typeof m.batteryLevel === 'number' && m.batteryLevel <= 20,
+        isFavorite: favoriteMemberIds.includes(m.id),
       });
     }
 
     candidates.sort((a, b) => {
-      const aSelected = selectedMemberId === a.member.id;
-      const bSelected = selectedMemberId === b.member.id;
-      if (aSelected !== bSelected) return aSelected ? -1 : 1;
+      if (a.isFavorite !== b.isFavorite) return a.isFavorite ? -1 : 1;
       if (a.isMoving !== b.isMoving) return a.isMoving ? -1 : 1;
       if (a.isLowBattery !== b.isLowBattery) return a.isLowBattery ? -1 : 1;
       return a.distanceMeters - b.distanceMeters;
     });
 
     return {
-      leftBeacons: candidates.filter((c) => c.side === 'left').slice(0, 3),
-      rightBeacons: candidates.filter((c) => c.side === 'right').slice(0, 3),
+      leftBeacons: candidates.filter((c) => c.side === 'left').slice(0, 2),
+      rightBeacons: candidates.filter((c) => c.side === 'right').slice(0, 2),
     };
   }, [
     isSheetExpanded,
-    selectedMemberId,
     viewport,
     members,
     currentUserId,
@@ -195,101 +161,93 @@ const DynamicMemberRadarInner: React.FC<DynamicMemberRadarProps> = ({
   const renderBeacon = (beacon: BeaconData) => {
     const isLeft = beacon.side === 'left';
     const isSelected = selectedMemberId === beacon.member.id;
-    const memberName =
+    const firstName =
       nicknames[beacon.member.id]?.trim() ||
-      (beacon.member.fullName ? beacon.member.fullName.trim().split(' ')[0] : 'Member');
+      beacon.member.fullName?.trim().split(' ')[0] ||
+      'Member';
 
-    const pointer = (
-      <Ionicons
-        name="arrow-up"
-        size={13}
-        color={isSelected ? colors.primary : colors.textMuted}
-        style={{ transform: [{ rotate: `${Math.round(beacon.bearing)}deg` }] }}
-      />
+    const statusTone = beacon.isMoving ? 'moving' : 'stationary';
+
+    const arrow = (
+      <View style={{ transform: [{ rotate: `${Math.round(beacon.bearing)}deg` }] }}>
+        <Icon
+          name="arrow-up"
+          size={12}
+          color={isSelected ? colors.primary : colors.textMuted}
+        />
+      </View>
     );
-
-    const ringColor = beacon.isMoving
-      ? colors.success
-      : beacon.isLowBattery
-      ? colors.sos
-      : colors.cardBorder;
 
     return (
       <TouchableOpacity
         key={beacon.member.id}
-        activeOpacity={0.82}
+        activeOpacity={0.85}
+        hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
         onPress={() => {
           hapticService.light();
           onSelectMember(beacon.member);
         }}
+        accessibilityRole="button"
+        accessibilityLabel={`Locate ${firstName}, ${beacon.distanceFormatted} away`}
         style={[
           styles.pill,
           {
-            backgroundColor: colors.card,
-            borderColor: isSelected ? colors.primary : colors.cardBorder,
-            shadowColor: isDark ? '#000000' : '#0B1220',
+            backgroundColor: colors.glassSurface,
+            borderColor: isSelected ? colors.primary : colors.glassBorder,
           },
-          Platform.OS === 'web' && ({ backdropFilter: 'blur(12px)' } as any),
+          Shadows.floating,
         ]}
-        accessibilityLabel={`Locate favorite ${memberName}, ${beacon.distanceFormatted} away`}
       >
-        {isLeft && pointer}
+        {Platform.OS !== 'web' ? (
+          <BlurView
+            intensity={colors.blurIntensity}
+            tint={isDark ? 'dark' : 'light'}
+            style={StyleSheet.absoluteFill}
+          />
+        ) : null}
 
+        {isLeft ? arrow : null}
         <Avatar
           name={beacon.member.fullName}
           avatarUrl={beacon.member.avatarUrl}
-          size={28}
-          borderWidth={1.5}
-          borderColor={ringColor}
+          size={24}
+          statusTone={statusTone}
         />
-
-        <View style={styles.textCol}>
-          <View style={styles.nameRow}>
-            <Text
-              style={[styles.nameText, { color: colors.textMain }]}
-              numberOfLines={1}
-              ellipsizeMode="tail"
-            >
-              {memberName}
-            </Text>
-            <Ionicons name="star" size={9} color="#F59E0B" />
-          </View>
-          <Text style={[styles.metaText, { color: colors.textMuted }]} numberOfLines={1}>
-            {beacon.distanceFormatted}
-            {beacon.detailText ? (
-              <Text
-                style={{
-                  color: beacon.isMoving
-                    ? colors.success
-                    : beacon.isLowBattery
-                    ? colors.sos
-                    : colors.textMuted,
-                  fontWeight: '700',
-                }}
-              >
-                {` · ${beacon.detailText}`}
-              </Text>
-            ) : null}
+        <Text
+          maxFontSizeMultiplier={1.4}
+          numberOfLines={1}
+          style={[styles.label, { color: colors.textMain }]}
+        >
+          {firstName}
+          <Text style={[styles.dist, { color: colors.textMuted }]}>
+            {` · ${beacon.distanceFormatted}`}
           </Text>
-        </View>
-
-        {!isLeft && pointer}
+        </Text>
+        {beacon.isMoving ? (
+          <AnimatedActivityIcon
+            activityType={beacon.activityType || beacon.member.activityType}
+            isMoving={true}
+            size={11}
+            color={colors.moving}
+          />
+        ) : null}
+        {!isLeft ? arrow : null}
       </TouchableOpacity>
     );
   };
 
   return (
     <View style={styles.container} pointerEvents="box-none">
-      {leftBeacons.length > 0 && (
+      {leftBeacons.length > 0 ? (
         <View style={styles.leftRail} pointerEvents="box-none">
           {leftBeacons.map(renderBeacon)}
         </View>
-      )}
-      {rightBeacons.length > 0 && (
+      ) : null}
+      {rightBeacons.length > 0 ? (
         <View style={styles.rightRail} pointerEvents="box-none">
           {rightBeacons.map(renderBeacon)}
         </View>
-      )}
+      ) : null}
     </View>
   );
 };
@@ -302,58 +260,37 @@ const styles = StyleSheet.create({
   },
   leftRail: {
     position: 'absolute',
-    left: 12,
-    top: 124,
-    maxHeight: 260,
-    gap: 6,
+    left: Spacing.md,
+    top: 108,
+    gap: Spacing.xs + 2,
     alignItems: 'flex-start',
-    zIndex: 5001,
-    elevation: 51,
   },
   rightRail: {
     position: 'absolute',
-    right: 12,
-    top: 174,
-    maxHeight: 260,
-    gap: 6,
+    right: Spacing.md,
+    top: 108,
+    gap: Spacing.xs + 2,
     alignItems: 'flex-end',
-    zIndex: 5001,
-    elevation: 51,
   },
   pill: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 5,
-    paddingHorizontal: 9,
-    borderRadius: 999,
+    height: 36,
+    paddingHorizontal: Spacing.sm + 2,
+    borderRadius: BorderRadius.full,
     borderWidth: 1,
-    gap: 7,
-    maxWidth: 195,
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 5,
-    zIndex: 5002,
+    gap: 6,
+    maxWidth: 156,
+    overflow: 'hidden',
   },
-  textCol: {
-    flexShrink: 1,
-    justifyContent: 'center',
-  },
-  nameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-  },
-  nameText: {
+  label: {
     fontSize: 12,
     fontWeight: '700',
-    letterSpacing: -0.2,
-    maxWidth: 88,
+    flexShrink: 1,
   },
-  metaText: {
-    fontSize: 10.5,
+  dist: {
+    fontSize: 11,
     fontWeight: '600',
-    marginTop: 0.5,
   },
 });
 

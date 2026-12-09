@@ -2,9 +2,8 @@ import { StyleSheet, Platform, StatusBar } from 'react-native';
 import { ThemePalette } from './colors';
 
 /**
- * CareRing Universal Design Architecture & Tokens
- * Single source of truth for spacing, paddings, margins, border radii, and typography metrics
- * ensuring visual consistency across all screens, subviews, cards, and modal components.
+ * CareRing Design System — Spacing, Radii, Typography & Accessibility Metrics
+ * 4/8dp grid, 48dp minimum touch targets, OS font scaling up to 200% supported.
  */
 
 export const Spacing = {
@@ -13,10 +12,10 @@ export const Spacing = {
   xs: 4,
   sm: 8,
   md: 12,
-  card: 14,
+  card: 16,
   base: 16,
-  screen: 18, // Standard page horizontal gutter
-  headerHorizontal: 20,
+  screen: 16,
+  headerHorizontal: 16,
   lg: 20,
   xl: 24,
   xxl: 32,
@@ -25,50 +24,51 @@ export const Spacing = {
 
 export const BorderRadius = {
   none: 0,
-  xs: 6,
-  sm: 8,
-  pill: 10,
+  xs: 8,
+  sm: 12,
+  pill: 12,
   badge: 12,
-  tile: 14,
-  button: 14,
-  input: 14,
-  card: 18,
-  cardLarge: 20,
+  tile: 16,
+  button: 16,
+  input: 12,
+  card: 16,
+  cardLarge: 24,
   modal: 24,
-  sheet: 28,
+  sheet: 24,
   full: 9999,
 } as const;
 
+export const MIN_TOUCH_TARGET = 48;
+
 export const Layout = {
-  // Screen and Container Margins & Paddings
-  screenPadding: Spacing.screen, // 18px
-  headerPaddingHorizontal: Spacing.headerHorizontal, // 20px
-  headerPaddingBottom: 14,
-  subViewPaddingVertical: Spacing.xs, // 4px
-  scrollBottomPadding: 120, // Accommodates floating BottomNavBar
+  screenPadding: Spacing.screen,
+  headerPaddingHorizontal: Spacing.headerHorizontal,
+  headerPaddingBottom: Spacing.md,
+  subViewPaddingVertical: Spacing.xs,
+  scrollBottomPadding: 112,
 
-  // Card & Surface Metrics
-  cardPadding: Spacing.base, // 16px
-  cardGap: Spacing.md, // 12px
-  cardBorderRadius: BorderRadius.cardLarge, // 20px
-  cardLargeBorderRadius: BorderRadius.cardLarge, // 20px
+  cardPadding: Spacing.base,
+  cardGap: Spacing.md,
+  cardBorderRadius: BorderRadius.card,
+  cardLargeBorderRadius: BorderRadius.cardLarge,
   cardBorderWidth: 1,
-  sheetBorderRadius: BorderRadius.sheet, // 28px
+  sheetBorderRadius: BorderRadius.sheet,
 
-  // Component & Control Dimensions
-  iconCircleSize: 38,
-  iconCircleBorderRadius: 12,
-  heroIconCircleSize: 54,
-  heroIconCircleBorderRadius: 18,
-  buttonHeight: 50,
-  buttonBorderRadius: BorderRadius.button, // 14px
-  buttonPaddingVertical: 13,
-  inputHeight: 50,
-  inputBorderRadius: BorderRadius.input, // 14px
-  pillPaddingHorizontal: Spacing.md, // 12px
-  pillPaddingVertical: 6,
-  pillBorderRadius: BorderRadius.pill, // 10px
-  badgeBorderRadius: BorderRadius.xs, // 6px
+  iconCircleSize: 40,
+  iconCircleBorderRadius: BorderRadius.sm,
+  heroIconCircleSize: 56,
+  heroIconCircleBorderRadius: BorderRadius.tile,
+  buttonHeight: MIN_TOUCH_TARGET,
+  buttonHeightLarge: 56,
+  buttonBorderRadius: BorderRadius.button,
+  buttonPaddingVertical: 12,
+  inputHeight: MIN_TOUCH_TARGET,
+  inputBorderRadius: BorderRadius.input,
+  pillPaddingHorizontal: Spacing.md,
+  pillPaddingVertical: 8,
+  pillBorderRadius: BorderRadius.pill,
+  badgeBorderRadius: BorderRadius.xs,
+  minTouchTarget: MIN_TOUCH_TARGET,
 } as const;
 
 export const Shadows = {
@@ -76,11 +76,11 @@ export const Shadows = {
     ios: {
       shadowColor: '#0F172A',
       shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: 0.04,
+      shadowOpacity: 0.05,
       shadowRadius: 8,
     },
     android: {
-      elevation: 1,
+      elevation: 2,
     },
     default: {},
   }),
@@ -88,8 +88,8 @@ export const Shadows = {
     ios: {
       shadowColor: '#0F172A',
       shadowOffset: { width: 0, height: 8 },
-      shadowOpacity: 0.1,
-      shadowRadius: 20,
+      shadowOpacity: 0.12,
+      shadowRadius: 18,
     },
     android: {
       elevation: 6,
@@ -99,68 +99,107 @@ export const Shadows = {
 } as const;
 
 export const Typography = {
+  display: {
+    fontSize: 28,
+    lineHeight: 34,
+    fontWeight: '800' as const,
+    letterSpacing: -0.5,
+  },
+  title: {
+    fontSize: 22,
+    lineHeight: 28,
+    fontWeight: '700' as const,
+    letterSpacing: -0.3,
+  },
+  subtitle: {
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: '600' as const,
+  },
+  body: {
+    fontSize: 15,
+    lineHeight: 22,
+    fontWeight: '400' as const,
+  },
+  bodyStrong: {
+    fontSize: 15,
+    lineHeight: 22,
+    fontWeight: '600' as const,
+  },
+  caption: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '500' as const,
+  },
+  label: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '700' as const,
+    letterSpacing: 0.4,
+  },
+
+  // Backward-compatible aliases
   screenTitle: {
     fontSize: 22,
+    lineHeight: 28,
     fontWeight: '800' as const,
     letterSpacing: -0.3,
   },
   screenSubtitle: {
-    fontSize: 12,
+    fontSize: 13,
+    lineHeight: 18,
     marginTop: 2,
   },
   subViewTitle: {
     fontSize: 20,
+    lineHeight: 26,
     fontWeight: '800' as const,
     letterSpacing: -0.2,
   },
   subViewDesc: {
-    fontSize: 13,
-    marginTop: 3,
+    fontSize: 14,
+    marginTop: 4,
     marginBottom: 16,
-    lineHeight: 18,
+    lineHeight: 20,
   },
   sectionHeader: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700' as const,
-    letterSpacing: 0.8,
-    marginTop: 18,
+    letterSpacing: 0.6,
+    marginTop: 16,
     marginBottom: 8,
     paddingHorizontal: 4,
   },
   cardTitle: {
-    fontSize: 15,
-    fontWeight: '800' as const,
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: '700' as const,
   },
   cardSubtitle: {
-    fontSize: 12,
+    fontSize: 13,
+    lineHeight: 18,
     marginTop: 2,
   },
   badgeText: {
-    fontSize: 9.5,
-    fontWeight: '800' as const,
-    letterSpacing: 0.5,
+    fontSize: 11,
+    fontWeight: '700' as const,
+    letterSpacing: 0.3,
   },
   buttonText: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700' as const,
   },
 } as const;
 
-/**
- * Calculates a uniform top header padding that accounts for native status bar & insets
- */
 export function getHeaderPaddingTop(insetTop: number = 0): number {
   const statusBarHeight =
     Platform.OS === 'android'
-      ? Math.max(insetTop, StatusBar.currentHeight || 36)
+      ? Math.max(insetTop, StatusBar.currentHeight || 32)
       : Math.max(insetTop, 44);
-  return statusBarHeight + 12;
+  return statusBarHeight + 8;
 }
 
-/**
- * Shared layout style helper across screens
- */
-export function createSharedLayoutStyles(colors: ThemePalette, isDark: boolean) {
+export function createSharedLayoutStyles(colors: ThemePalette, _isDark: boolean) {
   return StyleSheet.create({
     screenContainer: {
       flex: 1,
@@ -195,6 +234,7 @@ export function createSharedLayoutStyles(colors: ThemePalette, isDark: boolean) 
     primaryButton: {
       backgroundColor: colors.primary,
       borderRadius: Layout.buttonBorderRadius,
+      minHeight: MIN_TOUCH_TARGET,
       paddingVertical: Layout.buttonPaddingVertical,
       alignItems: 'center',
       justifyContent: 'center',

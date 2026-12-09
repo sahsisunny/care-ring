@@ -9,19 +9,19 @@
 
   --border-subtle: rgba(255, 255, 255, 0.08);
   --border-card: rgba(255, 255, 255, 0.12);
-  --border-focus: rgba(99, 102, 241, 0.5);
+  --border-focus: rgba(96, 165, 250, 0.5);
 
-  --primary: #6366F1;
-  --primary-hover: #4F46E5;
-  --primary-light: rgba(99, 102, 241, 0.15);
-  --primary-glow: rgba(99, 102, 241, 0.35);
+  --primary: #3B82F6;
+  --primary-hover: #2563EB;
+  --primary-light: rgba(59, 130, 246, 0.16);
+  --primary-glow: rgba(59, 130, 246, 0.35);
 
-  --emerald: #10B981;
-  --emerald-light: rgba(16, 185, 129, 0.15);
-  --emerald-glow: rgba(16, 185, 129, 0.25);
+  --emerald: #2DD4BF;
+  --emerald-light: rgba(45, 212, 191, 0.15);
+  --emerald-glow: rgba(45, 212, 191, 0.25);
 
-  --coral: #FF4B72;
-  --coral-light: rgba(255, 75, 114, 0.15);
+  --coral: #EF4444;
+  --coral-light: rgba(239, 68, 68, 0.16);
 
   --amber: #F59E0B;
   --amber-light: rgba(245, 158, 11, 0.15);
@@ -52,19 +52,19 @@
 
   --border-subtle: #F1F5F9;
   --border-card: #E2E8F0;
-  --border-focus: rgba(79, 70, 229, 0.4);
+  --border-focus: rgba(29, 78, 216, 0.4);
 
-  --primary: #4F46E5;
-  --primary-hover: #4338CA;
-  --primary-light: #EEF2FF;
-  --primary-glow: rgba(79, 70, 229, 0.18);
+  --primary: #1D4ED8;
+  --primary-hover: #1E40AF;
+  --primary-light: #EFF6FF;
+  --primary-glow: rgba(29, 78, 216, 0.18);
 
-  --emerald: #059669;
-  --emerald-light: #ECFDF5;
-  --emerald-glow: rgba(5, 150, 105, 0.15);
+  --emerald: #0F766E;
+  --emerald-light: #F0FDFA;
+  --emerald-glow: rgba(15, 118, 110, 0.15);
 
-  --coral: #E11D48;
-  --coral-light: #FFF1F2;
+  --coral: #DC2626;
+  --coral-light: #FEF2F2;
 
   --amber: #D97706;
   --amber-light: #FEF3C7;

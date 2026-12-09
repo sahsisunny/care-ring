@@ -107,6 +107,8 @@ export class WebSocketClient {
   public onMemberRemoved?: (data: { circleId: string; userId: string; userName?: string; removedBy?: string }) => void;
   public onInviteCodeRegenerated?: (data: { circleId: string; newInviteCode: string; regeneratedBy?: string }) => void;
   public onNotificationCreated?: (data: any) => void;
+  public onDriveTripCompleted?: (data: any) => void;
+  public onDriveScoreUpdated?: (data: any) => void;
 
   constructor(options: {
     serverUrl: string;
@@ -245,6 +247,18 @@ export class WebSocketClient {
         case 'SAFETY_ALERT':
           if (payload.data && this.onSafetyAlert) {
             this.onSafetyAlert(payload.data);
+          }
+          break;
+
+        case 'DRIVE_TRIP_COMPLETED':
+          if ((payload as any).data && this.onDriveTripCompleted) {
+            this.onDriveTripCompleted((payload as any).data);
+          }
+          break;
+
+        case 'DRIVE_SCORE_UPDATED':
+          if ((payload as any).data && this.onDriveScoreUpdated) {
+            this.onDriveScoreUpdated((payload as any).data);
           }
           break;
 

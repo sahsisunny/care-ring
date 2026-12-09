@@ -6,7 +6,7 @@ export default function SafetyTab() {
   const { triggerTabPress } = useMapSession();
 
   useEffect(() => {
-    triggerTabPress('safety');
+    triggerTabPress('places');
   }, [triggerTabPress]);
 
   return <Redirect href="/(protected)/(tabs)" />;

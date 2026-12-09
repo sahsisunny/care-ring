@@ -197,6 +197,8 @@ export interface ProfileUpdatedData {
 
 export type OutgoingWSMessage =
   | { type: 'TELEMETRY_UPDATE'; data: TelemetryBroadcastData }
+  | { type: 'DRIVE_TRIP_COMPLETED'; data: any }
+  | { type: 'DRIVE_SCORE_UPDATED'; data: any }
   | { type: 'GEOFENCE_ALERT'; data: GeofenceAlertData }
   | { type: 'SOS_ALERT'; data: SOSAlertData }
   | {

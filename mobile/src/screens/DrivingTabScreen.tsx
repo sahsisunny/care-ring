@@ -1,1454 +1,1056 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
-  TouchableOpacity,
-  Dimensions,
-  ActivityIndicator,
+  RefreshControl,
   Platform,
   StatusBar,
-  RefreshControl,
+  Modal,
+  TouchableOpacity,
+  Switch,
+  Alert,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Ionicons, Feather, MaterialIcons } from '@expo/vector-icons';
-import { Colors, getWebGlassCardStyle, getWebGlassTileStyle } from '../theme/colors';
+import type { DriveEventType, VehicleProfile } from '@carering/drive-core';
 import { useTheme } from '../theme/ThemeContext';
-import { MemberData, getUnifiedMemberStatus } from '../models/Member';
-import { Avatar } from '../components/Avatar';
-import { WeeklyDriveReportModal } from '../components/modals/WeeklyDriveReportModal';
-import { authService } from '../services/AuthService';
-import { DriveCardSkeleton } from '../components/common/Skeleton';
-import { LoadingSpinner } from '../components/common/Loader';
-import { navigationService } from '../services/NavigationService';
-import { getMovementActivity } from '../models/MovementActivity';
-import { AnimatedActivityEmoji } from '../components/common/AnimatedActivityEmoji';
-import { formatTripDayLabel, formatTripTimeRange, formatEventDateTime } from '../utils/dateUtils';
+import { BorderRadius, Spacing } from '../theme/layout';
+import {
+  Avatar,
+  Banner,
+  Button,
+  Card,
+  DriveCardSkeleton,
+  EmptyState,
+  ErrorState,
+  Icon,
+  IconButton,
+  IconName,
+  ListItem,
+} from '../ui';
+import { useTranslation } from '../i18n';
+import { MemberData } from '../models/Member';
 import { distancePreferencesService } from '../services/DistancePreferencesService';
-import { formatSpeed } from '../utils/geoMath';
-import { syncService } from '../services/SyncService';
-import { safetyService } from '../services/SafetyService';
+import {
+  CircleDriveSummaryResponse,
+  CircleLeaderboardEntry,
+  DriveEventRecord,
+  driveService,
+  TripListItem,
+  UserDriveSettings,
+} from '../services/DriveService';
+import { driveTripRecorder } from '../services/DriveTripRecorder';
+import { formatDistance, formatSpeed } from '../utils/geoMath';
+import { formatTripDayLabel, formatTripTimeRange } from '../utils/dateUtils';
 
-export type DriverSafetyEventType = 'speeding' | 'distracted' | 'rapidAccel' | 'hardBraking' | 'harshCornering';
+export type DriverSafetyEventType =
+  | 'speeding'
+  | 'distracted'
+  | 'rapidAccel'
+  | 'hardBraking'
+  | 'harshCornering';
 
 interface DrivingTabScreenProps {
   members: MemberData[];
   currentUserId: string;
   selectedCircleId?: string;
   backendUrl?: string;
+  isOffline?: boolean;
   onReplayTripOnMap: (trip: any) => void;
   onViewTimeline?: (member?: MemberData, filter?: 'all' | 'places' | 'drives') => void;
-  pullUpTrigger?: number;
-  onCheckInTapped?: () => void;
-  onGhostModeTapped?: () => void;
-  isSelfInBubble?: boolean;
-  onToggleMapLayers?: () => void;
-  onGoToMyLocation?: () => void;
-  onSOSTapped?: () => void;
-  onExpandChange?: (isExpanded: boolean) => void;
 }
 
-const { height: SCREEN_HEIGHT } = Dimensions.get('window');
-const DRAWER_MIN_HEIGHT = 90;
-const DRAWER_MID_HEIGHT = 310;
+function getMondayStartOffset(weeksAgo: number): string {
+  const now = new Date();
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const dow = d.getUTCDay();
+  const diffToMon = dow === 0 ? -6 : 1 - dow;
+  d.setUTCDate(d.getUTCDate() + diffToMon - weeksAgo * 7);
+  return d.toISOString().slice(0, 10);
+}
 
-const DRIVING_CACHE_TTL = 180000; // 3 minutes cache TTL
-let globalDrivingCache: {
-  circleId: string;
-  leaderboard: any[];
-  selfReport: any;
-  timestamp: number;
-} | null = null;
+const EVENT_TYPE_META: Array<{
+  type: DriveEventType;
+  label: string;
+  icon: IconName;
+}> = [
+  { type: 'speeding', label: 'Speeding', icon: 'zap' },
+  { type: 'phone_use', label: 'Phone use', icon: 'smartphone' },
+  { type: 'rapid_acceleration', label: 'Rapid acceleration', icon: 'trending-up' },
+  { type: 'hard_braking', label: 'Hard braking', icon: 'alert-octagon' },
+  { type: 'sharp_turn', label: 'Sharp turns', icon: 'corner-up-right' },
+];
 
 export const DrivingTabScreen: React.FC<DrivingTabScreenProps> = React.memo(({
   members,
   currentUserId,
   selectedCircleId,
   backendUrl,
+  isOffline = false,
   onReplayTripOnMap,
-  onViewTimeline,
-  pullUpTrigger,
-  onCheckInTapped,
-  onGhostModeTapped,
-  isSelfInBubble = false,
-  onToggleMapLayers,
-  onGoToMyLocation,
-  onSOSTapped,
-  onExpandChange,
 }) => {
-  const onExpandChangeRef = useRef(onExpandChange);
-  onExpandChangeRef.current = onExpandChange;
-  const { colors, isDark, isGlass } = useTheme();
+  const { colors, simpleMode } = useTheme();
+  const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
+  const headerTop =
+    (Platform.OS === 'android'
+      ? Math.max(insets.top, StatusBar.currentHeight || 28)
+      : Math.max(insets.top, 44)) + Spacing.sm;
 
-  const webGlassTile = getWebGlassTileStyle(isDark, isGlass);
-  const webGlassCard = getWebGlassCardStyle(isDark, isGlass);
+  const [distancePrefs, setDistancePrefs] = useState(() =>
+    distancePreferencesService.getPreferencesSync()
+  );
+  const [weekOffset, setWeekOffset] = useState(0);
+  const selectedWeekStart = useMemo(() => getMondayStartOffset(weekOffset), [weekOffset]);
 
-  const [showWeeklyReport, setShowWeeklyReport] = useState(false);
-  const [selectedSafetyEvent, setSelectedSafetyEvent] = useState<DriverSafetyEventType | null>(null);
-  const [crashProtectionEnabled, setCrashProtectionEnabled] = useState(true);
-  const [distancePrefs, setDistancePrefs] = useState(() => distancePreferencesService.getPreferencesSync());
+  const [summary, setSummary] = useState<CircleDriveSummaryResponse | null>(null);
+  const [trips, setTrips] = useState<TripListItem[]>([]);
+  const [settings, setSettings] = useState<UserDriveSettings | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [selectedDriver, setSelectedDriver] = useState<CircleLeaderboardEntry | null>(null);
+  const [selectedTripDetail, setSelectedTripDetail] = useState<{
+    trip: any;
+    track: any[];
+    events: DriveEventRecord[];
+  } | null>(null);
+  const [selectedEventType, setSelectedEventType] = useState<DriveEventType | null>(null);
+  const [allWeekEvents, setAllWeekEvents] = useState<DriveEventRecord[]>([]);
+  const [showHowItWorks, setShowHowItWorks] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [isDebugRecording, setIsDebugRecording] = useState(false);
 
   useEffect(() => {
-    safetyService.isCrashDetectionEnabled().then(setCrashProtectionEnabled).catch(() => {});
     return distancePreferencesService.subscribe(setDistancePrefs);
   }, []);
 
-  // Self User Driving Report (ALWAYS stays for the self user, pre-populated from memory cache)
-  const [selfDriverReport, setSelfDriverReport] = useState<any | null>(() => {
-    return (globalDrivingCache && globalDrivingCache.circleId === selectedCircleId)
-      ? globalDrivingCache.selfReport
-      : null;
-  });
-  const [loadingSelfReport, setLoadingSelfReport] = useState<boolean>(false);
-  const [leaderboard, setLeaderboard] = useState<any[]>(() => {
-    return (globalDrivingCache && globalDrivingCache.circleId === selectedCircleId)
-      ? globalDrivingCache.leaderboard
-      : [];
-  });
-  const [loadingLeaderboard, setLoadingLeaderboard] = useState<boolean>(false);
-  const [refreshing, setRefreshing] = useState<boolean>(false);
+  const fetchDrivingData = useCallback(
+    async (isPull = false) => {
+      if (!selectedCircleId || !backendUrl || !currentUserId) return;
+      if (isPull) setRefreshing(true);
+      else setLoading(true);
+      setError(null);
+      try {
+        const targetUserId = selectedDriver?.userId || currentUserId;
+        const weekFrom = `${selectedWeekStart}T00:00:00.000Z`;
+        const endDate = new Date(`${selectedWeekStart}T00:00:00.000Z`);
+        endDate.setUTCDate(endDate.getUTCDate() + 7);
+        const weekTo = endDate.toISOString();
 
-  // Modal driver report (specifically for the clicked member in leaderboard)
-  const [modalMember, setModalMember] = useState<{ id: string; name: string } | null>(null);
-  const [modalMemberReport, setModalMemberReport] = useState<any | null>(null);
-  const [loadingModalReport, setLoadingModalReport] = useState<boolean>(false);
+        const [sumRes, tripsRes, settingsRes] = await Promise.all([
+          driveService.fetchCircleDriveSummary(
+            selectedCircleId,
+            currentUserId,
+            selectedWeekStart,
+            backendUrl
+          ),
+          driveService.fetchTrips(targetUserId, {
+            from: weekFrom,
+            to: weekTo,
+            limit: 50,
+            backendUrl,
+          }),
+          driveService.fetchDriveSettings(currentUserId, backendUrl),
+        ]);
 
-  const insets = useSafeAreaInsets();
-  const statusBarHeight = Platform.OS === 'android' ? Math.max(insets.top, StatusBar.currentHeight || 36) : Math.max(insets.top, 44);
-  const headerPaddingTop = statusBarHeight + 12;
-
-  const selfMember = useMemo(() => {
-    return (
-      members.find((m) => m.id === currentUserId) ||
-      members[0] || {
-        id: currentUserId,
-        fullName: 'You',
-        batteryLevel: 100,
-        isMoving: false,
-      }
-    );
-  }, [members, currentUserId]);
-
-  const selfMemberName = selfMember.fullName || 'You';
-
-  useEffect(() => {
-    const handleDrivingBack = (): boolean => {
-      if (selectedSafetyEvent) {
-        setSelectedSafetyEvent(null);
-        return true;
-      }
-      if (showWeeklyReport) {
-        setShowWeeklyReport(false);
-        setModalMember(null);
-        setModalMemberReport(null);
-        return true;
-      }
-      return false;
-    };
-
-    const unregister = navigationService.registerBackHandler('driving_tab', handleDrivingBack, 80);
-    return () => unregister();
-  }, [showWeeklyReport, selectedSafetyEvent]);
-
-  // Hydrate persistent AsyncStorage cache immediately on mount or circle change (0ms cold start)
-  useEffect(() => {
-    if (selectedCircleId && currentUserId) {
-      syncService.getCachedDrivingData(selectedCircleId, currentUserId).then((cached) => {
-        if (cached) {
-          if (cached.leaderboard && Array.isArray(cached.leaderboard) && cached.leaderboard.length > 0) {
-            setLeaderboard(cached.leaderboard);
-          }
-          if (cached.selfReport) {
-            setSelfDriverReport(cached.selfReport);
-          }
-          globalDrivingCache = {
-            circleId: selectedCircleId,
-            leaderboard: cached.leaderboard || [],
-            selfReport: cached.selfReport || null,
-            timestamp: Date.now(),
-          };
+        setSummary(sumRes);
+        setTrips(tripsRes);
+        if (settingsRes) {
+          setSettings(settingsRes);
+          driveTripRecorder
+            .configure({
+              userId: currentUserId,
+              circleId: selectedCircleId,
+              vehicleProfile: settingsRes.vehicleProfile,
+              analyticsEnabled: settingsRes.analyticsEnabled,
+            })
+            .catch(() => {});
         }
-      });
-    }
-  }, [selectedCircleId, currentUserId]);
 
-  // Unified fetch for circle leaderboard and self driver safety report with silent caching (stale-while-revalidate)
-  const fetchDrivingData = useCallback(async (isPullToRefresh = false) => {
-    if (!selectedCircleId || !backendUrl) return;
-
-    if (isPullToRefresh) {
-      setRefreshing(true);
-    } else if (!globalDrivingCache || globalDrivingCache.circleId !== selectedCircleId) {
-      // Only show full-screen skeleton if we have neither memory nor persistent cache
-      const hasAnyData = leaderboard.length > 0 || Boolean(selfDriverReport);
-      if (!hasAnyData) {
-        setLoadingLeaderboard(true);
-        setLoadingSelfReport(true);
+        // Load events for the week's trips (up to 15 most recent trips)
+        const eventLists = await Promise.all(
+          tripsRes.slice(0, 15).map((tr) =>
+            driveService.fetchTripDetail(tr.id, targetUserId, backendUrl)
+          )
+        );
+        const collected: DriveEventRecord[] = [];
+        for (const d of eventLists) {
+          if (d?.events) collected.push(...d.events);
+        }
+        setAllWeekEvents(collected);
+      } catch {
+        setError(t('common.genericErrorBody'));
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
       }
-    }
+    },
+    [selectedCircleId, backendUrl, currentUserId, selectedWeekStart, selectedDriver, t]
+  );
 
-    try {
-      const [board, rep] = await Promise.all([
-        authService.fetchCircleDriverLeaderboard(backendUrl, selectedCircleId),
-        currentUserId ? authService.fetchDriverReport(backendUrl, selectedCircleId, currentUserId) : Promise.resolve(null),
-      ]);
-
-      const validBoard = board && Array.isArray(board) ? board : (globalDrivingCache?.leaderboard || []);
-      const validRep = rep || globalDrivingCache?.selfReport || null;
-
-      if (board && Array.isArray(board)) {
-        setLeaderboard(board);
-      }
-      if (rep) {
-        setSelfDriverReport(rep);
-      }
-
-      globalDrivingCache = {
-        circleId: selectedCircleId,
-        leaderboard: validBoard,
-        selfReport: validRep,
-        timestamp: Date.now(),
-      };
-
-      // Persist to local disk so cold starts always show this data immediately
-      if (currentUserId) {
-        syncService.setCachedDrivingData(selectedCircleId, currentUserId, {
-          leaderboard: validBoard,
-          selfReport: validRep,
-        });
-      }
-    } catch (err) {
-      console.warn('[DrivingTabScreen] fetchDrivingData error:', err);
-    } finally {
-      setRefreshing(false);
-      setLoadingLeaderboard(false);
-      setLoadingSelfReport(false);
-    }
-  }, [selectedCircleId, backendUrl, currentUserId, leaderboard.length, selfDriverReport]);
-
-  // Re-fetch latest data whenever active circle changes or on mount
   useEffect(() => {
     fetchDrivingData(false);
   }, [fetchDrivingData]);
 
-  // Handler to open weekly report modal for any clicked leaderboard member
-  const handleOpenMemberReport = useCallback((driver: any) => {
-    const driverId = driver.userId || driver.id;
-    const driverName = driver.fullName || 'Member';
-    setModalMember({ id: driverId, name: driverName });
-    setShowWeeklyReport(true);
+  const activeLeaderboardEntry: CircleLeaderboardEntry | null = useMemo(() => {
+    if (selectedDriver) return selectedDriver;
+    return summary?.leaderboard.find((e) => e.userId === currentUserId) || null;
+  }, [summary, selectedDriver, currentUserId]);
 
-    if (driverId === currentUserId) {
-      setModalMemberReport(selfDriverReport);
-    } else {
-      setLoadingModalReport(true);
-      setModalMemberReport(null);
-      authService
-        .fetchDriverReport(backendUrl || '', selectedCircleId || '', driverId)
-        .then((data) => {
-          if (data) {
-            setModalMemberReport(data);
-          }
-        })
-        .catch((err) => console.warn('[DrivingTabScreen] member report error:', err))
-        .finally(() => setLoadingModalReport(false));
-    }
-  }, [currentUserId, selfDriverReport, backendUrl, selectedCircleId]);
+  const score: number | null = activeLeaderboardEntry?.score ?? null;
+  const distanceKm = activeLeaderboardEntry?.distanceKm ?? 0;
+  const minDistKm = summary?.minDistanceKm ?? 10;
+  const trend = activeLeaderboardEntry?.trend ?? null;
 
-  const selfLeaderboardEntry = leaderboard.find((item) => item.userId === currentUserId);
-  const familyScore = selfLeaderboardEntry?.weeklyScore ?? selfDriverReport?.weeklyScore ?? 100;
-  const speedingCount = selfDriverReport?.speeding?.count ?? 0;
-  const topSpeed = selfDriverReport?.speeding?.topSpeed ?? 0;
-  const distractedCount = selfDriverReport?.distracted?.count ?? 0;
-  const rapidAccelCount = selfDriverReport?.rapidAccel?.count ?? 0;
-  const hardBrakingCount = selfDriverReport?.hardBraking?.count ?? 0;
-  const harshCorneringCount = selfDriverReport?.harshCornering?.count ?? 0;
-  const trips = selfDriverReport?.trips || [];
+  const scoreColor =
+    score === null
+      ? colors.textMuted
+      : score >= 85
+      ? colors.success
+      : score >= 65
+      ? colors.warning
+      : colors.danger;
 
-  const speedingEvents = selfDriverReport?.speeding?.events || [];
-  const distractedEvents = selfDriverReport?.distracted?.events || [];
-  const rapidAccelEvents = selfDriverReport?.rapidAccel?.events || [];
-  const hardBrakingEvents = selfDriverReport?.hardBraking?.events || [];
-  const harshCorneringEvents = selfDriverReport?.harshCornering?.events || [];
+  const coTravelTrips = useMemo(
+    () => trips.filter((tr) => tr.status === 'needs_confirmation' && !selectedDriver),
+    [trips, selectedDriver]
+  );
 
-  const safetyEventItems: {
-    key: DriverSafetyEventType;
-    label: string;
-    count: number;
-    subLabel: string;
-    icon: any;
-    iconType: 'ion' | 'feather' | 'material';
-    iconColor: string;
-    iconBgColor: string;
-    countBgColor: string;
-    countTextColor: string;
-  }[] = useMemo(() => [
-    {
-      key: 'speeding',
-      label: 'Speeding Events',
-      count: speedingCount,
-      subLabel: topSpeed >= 15 ? `Top: ${formatSpeed(topSpeed, distancePrefs.unit)}` : 'Zero speeding',
-      icon: 'speedometer-outline',
-      iconType: 'ion',
-      iconColor: Colors.speeding,
-      iconBgColor: isDark ? 'rgba(239, 68, 68, 0.2)' : '#FEE2E2',
-      countBgColor: speedingCount > 0 ? '#FEE2E2' : '#ECFDF5',
-      countTextColor: speedingCount > 0 ? '#DC2626' : '#059669',
-    },
-    {
-      key: 'distracted',
-      label: 'Distracted Driving',
-      count: distractedCount,
-      subLabel: distractedCount > 0 ? `${distractedCount} screen events` : '0 screen use',
-      icon: 'smartphone',
-      iconType: 'feather',
-      iconColor: Colors.distracted,
-      iconBgColor: isDark ? 'rgba(56, 189, 248, 0.2)' : '#E0F2FE',
-      countBgColor: distractedCount > 0 ? '#FEF3C7' : '#ECFDF5',
-      countTextColor: distractedCount > 0 ? '#D97706' : '#059669',
-    },
-    {
-      key: 'rapidAccel',
-      label: 'Rapid Acceleration',
-      count: rapidAccelCount,
-      subLabel: rapidAccelCount > 0 ? `${rapidAccelCount} events` : 'Smooth accel',
-      icon: 'flash-outline',
-      iconType: 'ion',
-      iconColor: Colors.rapidAccel,
-      iconBgColor: isDark ? 'rgba(236, 72, 153, 0.2)' : '#FCE7F3',
-      countBgColor: rapidAccelCount > 0 ? '#FCE7F3' : '#ECFDF5',
-      countTextColor: rapidAccelCount > 0 ? '#BE185D' : '#059669',
-    },
-    {
-      key: 'hardBraking',
-      label: 'Hard Braking',
-      count: hardBrakingCount,
-      subLabel: hardBrakingCount > 0 ? `${hardBrakingCount} events` : 'Gentle stops',
-      icon: 'car-crash',
-      iconType: 'material',
-      iconColor: Colors.hardBraking,
-      iconBgColor: isDark ? 'rgba(245, 158, 11, 0.2)' : '#FEF3C7',
-      countBgColor: hardBrakingCount > 0 ? '#FEF3C7' : '#ECFDF5',
-      countTextColor: hardBrakingCount > 0 ? '#B45309' : '#059669',
-    },
-    {
-      key: 'harshCornering',
-      label: 'Harsh Cornering',
-      count: harshCorneringCount,
-      subLabel: harshCorneringCount > 0 ? `${harshCorneringCount} events` : 'Smooth turns',
-      icon: 'refresh-outline',
-      iconType: 'ion',
-      iconColor: '#9333EA',
-      iconBgColor: isDark ? 'rgba(168, 85, 247, 0.2)' : '#F3E8FF',
-      countBgColor: harshCorneringCount > 0 ? '#F3E8FF' : '#ECFDF5',
-      countTextColor: harshCorneringCount > 0 ? '#7E22CE' : '#059669',
-    },
-  ], [speedingCount, topSpeed, distractedCount, rapidAccelCount, hardBrakingCount, harshCorneringCount, isDark, distancePrefs.unit]);
+  const eventSummaryRows = useMemo(() => {
+    return EVENT_TYPE_META.map((m) => {
+      const matching = allWeekEvents.filter(
+        (e) => e.type === m.type && e.status !== 'disputed'
+      );
+      const mild = matching.filter((e) => e.severity === 'mild').length;
+      const moderate = matching.filter((e) => e.severity === 'moderate').length;
+      const severe = matching.filter((e) => e.severity === 'severe').length;
+      const color =
+        m.type === 'speeding'
+          ? colors.speeding
+          : m.type === 'phone_use'
+          ? colors.distracted
+          : m.type === 'rapid_acceleration'
+          ? colors.rapidAccel
+          : m.type === 'hard_braking'
+          ? colors.hardBraking
+          : colors.primary;
 
-  const renderEventDetails = (type: DriverSafetyEventType) => {
-    switch (type) {
-      case 'speeding':
-        return (
-          <>
-            <View style={[styles.accordionSummaryCard, { backgroundColor: isDark ? 'rgba(239, 68, 68, 0.12)' : '#FFF1F2', borderColor: isDark ? 'rgba(239, 68, 68, 0.3)' : '#FECDD3' }]}>
-              <View style={styles.accordionIconCircle}>
-                <Ionicons name="speedometer" size={24} color="#FF6B6B" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.accordionSummaryTitle, { color: isDark ? '#FDA4AF' : '#9F1239' }]}>
-                  Speeding Log • {speedingCount} Incidents
-                </Text>
-                <Text style={[styles.accordionSummaryDesc, { color: isDark ? '#F43F5E' : '#881337' }]}>
-                  {topSpeed > 0 ? `Max recorded speed: ${formatSpeed(topSpeed, distancePrefs.unit)}. ` : ''}
-                  Monitored against road speed limit regulations in real time.
-                </Text>
-              </View>
-            </View>
+      return {
+        ...m,
+        count: matching.length,
+        mild,
+        moderate,
+        severe,
+        color,
+        events: matching,
+      };
+    });
+  }, [allWeekEvents, colors]);
 
-            <Text style={[styles.accordionSectionTitle, { color: colors.textMain }]}>
-              Recorded Speeding Incidents ({speedingEvents.length})
-            </Text>
-
-            {speedingEvents.length === 0 ? (
-              <View style={[styles.accordionEmptyState, { backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : '#F8FAFC', borderColor: colors.tileBorder }]}>
-                <Ionicons name="checkmark-circle" size={36} color="#10B981" />
-                <Text style={[styles.accordionEmptyTitle, { color: colors.textMain }]}>Zero Speeding Incidents</Text>
-                <Text style={[styles.accordionEmptySub, { color: colors.textMuted }]}>
-                  Speed limit respected consistently across all trips this week.
-                </Text>
-              </View>
-            ) : (
-              speedingEvents.map((ev: any, idx: number) => (
-                <View key={ev.id || idx} style={[styles.accordionEventCard, { backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : '#FFFFFF', borderColor: colors.tileBorder }]}>
-                  <View style={styles.accordionEventTop}>
-                    <View style={styles.accordionSpeedPill}>
-                      <Text style={styles.accordionSpeedPillText}>{formatSpeed(ev.speed, distancePrefs.unit)}</Text>
-                    </View>
-                    <Text style={[styles.accordionLimitText, { color: colors.textSecondary }]}>
-                      Limit: {formatSpeed(ev.speedLimit || 50, distancePrefs.unit)}
-                    </Text>
-                    <View style={styles.accordionExcessBadge}>
-                      <Text style={styles.accordionExcessBadgeText}>
-                        +{ev.excessSpeed || Math.max(0, ev.speed - (ev.speedLimit || 50))} {distancePrefs.unit === 'imperial' ? 'mph' : 'km/h'}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.accordionLocationRow}>
-                    <Feather name="map-pin" size={12} color={colors.textMuted} />
-                    <Text style={[styles.accordionAddressText, { color: colors.textSecondary }]} numberOfLines={1}>
-                      {ev.address || 'Street / Highway'}
-                    </Text>
-                  </View>
-
-                  <View style={styles.accordionEventFooter}>
-                    <Text style={[styles.accordionTimeText, { color: colors.textMuted }]}>
-                      {formatEventDateTime(ev.timestamp, ev.timeFormatted)}
-                    </Text>
-                  </View>
-                </View>
-              ))
-            )}
-          </>
-        );
-
-      case 'distracted':
-        return (
-          <>
-            <View style={[styles.accordionSummaryCard, { backgroundColor: isDark ? 'rgba(56, 189, 248, 0.12)' : '#F0F9FF', borderColor: isDark ? 'rgba(56, 189, 248, 0.3)' : '#BAE6FD' }]}>
-              <View style={styles.accordionIconCircle}>
-                <Feather name="smartphone" size={24} color="#0284C7" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.accordionSummaryTitle, { color: isDark ? '#7DD3FC' : '#0369A1' }]}>
-                  Distracted Driving Log • {distractedCount} Incidents
-                </Text>
-                <Text style={[styles.accordionSummaryDesc, { color: isDark ? '#38BDF8' : '#0284C7' }]}>
-                  Monitors phone unlocks, calls, and screen interaction events while vehicle is in motion (&gt; 15 km/h).
-                </Text>
-              </View>
-            </View>
-
-            <Text style={[styles.accordionSectionTitle, { color: colors.textMain }]}>
-              Recorded Distractions ({distractedEvents.length})
-            </Text>
-
-            {distractedEvents.length === 0 ? (
-              <View style={[styles.accordionEmptyState, { backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : '#F8FAFC', borderColor: colors.tileBorder }]}>
-                <Ionicons name="shield-checkmark" size={36} color="#10B981" />
-                <Text style={[styles.accordionEmptyTitle, { color: colors.textMain }]}>100% Focused Driving</Text>
-                <Text style={[styles.accordionEmptySub, { color: colors.textMuted }]}>
-                  Zero screen touches or handheld phone usage detected while driving this week.
-                </Text>
-              </View>
-            ) : (
-              distractedEvents.map((ev: any, idx: number) => (
-                <View key={ev.id || idx} style={[styles.accordionEventCard, { backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : '#FFFFFF', borderColor: colors.tileBorder }]}>
-                  <View style={styles.accordionEventTop}>
-                    <View style={[styles.accordionSpeedPill, { backgroundColor: '#E0F2FE' }]}>
-                      <Text style={[styles.accordionSpeedPillText, { color: '#0284C7' }]}>
-                        {ev.durationSec ? `${ev.durationSec}s Screen Time` : 'Screen Interaction'}
-                      </Text>
-                    </View>
-                    {ev.speed && (
-                      <Text style={[styles.accordionLimitText, { color: colors.textSecondary }]}>
-                        At {formatSpeed(ev.speed, distancePrefs.unit)}
-                      </Text>
-                    )}
-                  </View>
-
-                  <View style={styles.accordionLocationRow}>
-                    <Feather name="map-pin" size={12} color={colors.textMuted} />
-                    <Text style={[styles.accordionAddressText, { color: colors.textSecondary }]}>
-                      {ev.address || 'Road'}
-                    </Text>
-                  </View>
-
-                  <Text style={[styles.accordionTimeText, { color: colors.textMuted }]}>
-                    {formatEventDateTime(ev.timestamp, ev.timeFormatted)}
-                  </Text>
-                </View>
-              ))
-            )}
-          </>
-        );
-
-      case 'rapidAccel':
-        return (
-          <>
-            <View style={[styles.accordionSummaryCard, { backgroundColor: isDark ? 'rgba(236, 72, 153, 0.12)' : '#FDF2F8', borderColor: isDark ? 'rgba(236, 72, 153, 0.3)' : '#FBCFE8' }]}>
-              <View style={styles.accordionIconCircle}>
-                <Ionicons name="flash-outline" size={24} color="#DB2777" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.accordionSummaryTitle, { color: isDark ? '#F472B6' : '#9D174D' }]}>
-                  Rapid Acceleration Log • {rapidAccelCount} Incidents
-                </Text>
-                <Text style={[styles.accordionSummaryDesc, { color: isDark ? '#EC4899' : '#831843' }]}>
-                  Detected sudden acceleration surges exceeding +18 km/h speed increase within seconds.
-                </Text>
-              </View>
-            </View>
-
-            <Text style={[styles.accordionSectionTitle, { color: colors.textMain }]}>
-              Recorded Rapid Accelerations ({rapidAccelEvents.length})
-            </Text>
-
-            {rapidAccelEvents.length === 0 ? (
-              <View style={[styles.accordionEmptyState, { backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : '#F8FAFC', borderColor: colors.tileBorder }]}>
-                <Ionicons name="checkmark-circle" size={36} color="#10B981" />
-                <Text style={[styles.accordionEmptyTitle, { color: colors.textMain }]}>Smooth Acceleration</Text>
-                <Text style={[styles.accordionEmptySub, { color: colors.textMuted }]}>
-                  Zero sudden gas pedal surges recorded. Smooth throttle control maintained.
-                </Text>
-              </View>
-            ) : (
-              rapidAccelEvents.map((ev: any, idx: number) => (
-                <View key={ev.id || idx} style={[styles.accordionEventCard, { backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : '#FFFFFF', borderColor: colors.tileBorder }]}>
-                  <View style={styles.accordionEventTop}>
-                    <View style={[styles.accordionSpeedPill, { backgroundColor: '#FCE7F3' }]}>
-                      <Text style={[styles.accordionSpeedPillText, { color: '#BE185D' }]}>
-                        {ev.gForce ? `${ev.gForce} G Force` : 'Sudden Surge'}
-                      </Text>
-                    </View>
-                    <View style={[styles.accordionExcessBadge, { backgroundColor: '#FDF2F8' }]}>
-                      <Text style={[styles.accordionExcessBadgeText, { color: '#9D174D' }]}>Rapid Accel</Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.accordionLocationRow}>
-                    <Feather name="map-pin" size={12} color={colors.textMuted} />
-                    <Text style={[styles.accordionAddressText, { color: colors.textSecondary }]}>
-                      {ev.address || 'Road'}
-                    </Text>
-                  </View>
-
-                  <Text style={[styles.accordionTimeText, { color: colors.textMuted }]}>
-                    {formatEventDateTime(ev.timestamp, ev.timeFormatted)}
-                  </Text>
-                </View>
-              ))
-            )}
-          </>
-        );
-
-      case 'hardBraking':
-        return (
-          <>
-            <View style={[styles.accordionSummaryCard, { backgroundColor: isDark ? 'rgba(245, 158, 11, 0.12)' : '#FEF3C7', borderColor: isDark ? 'rgba(245, 158, 11, 0.3)' : '#FDE68A' }]}>
-              <View style={styles.accordionIconCircle}>
-                <MaterialIcons name="car-crash" size={24} color="#D97706" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.accordionSummaryTitle, { color: isDark ? '#FBBF24' : '#92400E' }]}>
-                  Hard Braking Log • {hardBrakingCount} Incidents
-                </Text>
-                <Text style={[styles.accordionSummaryDesc, { color: isDark ? '#F59E0B' : '#78350F' }]}>
-                  Detected abrupt decelerations exceeding 18 km/h reduction in seconds.
-                </Text>
-              </View>
-            </View>
-
-            <Text style={[styles.accordionSectionTitle, { color: colors.textMain }]}>
-              Recorded Hard Brakes ({hardBrakingEvents.length})
-            </Text>
-
-            {hardBrakingEvents.length === 0 ? (
-              <View style={[styles.accordionEmptyState, { backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : '#F8FAFC', borderColor: colors.tileBorder }]}>
-                <Ionicons name="checkmark-circle" size={36} color="#10B981" />
-                <Text style={[styles.accordionEmptyTitle, { color: colors.textMain }]}>Gentle Braking Habits</Text>
-                <Text style={[styles.accordionEmptySub, { color: colors.textMuted }]}>
-                  Zero abrupt decelerations detected. Safe following distance maintained consistently.
-                </Text>
-              </View>
-            ) : (
-              hardBrakingEvents.map((ev: any, idx: number) => (
-                <View key={ev.id || idx} style={[styles.accordionEventCard, { backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : '#FFFFFF', borderColor: colors.tileBorder }]}>
-                  <View style={styles.accordionEventTop}>
-                    <View style={[styles.accordionSpeedPill, { backgroundColor: '#FEF3C7' }]}>
-                      <Text style={[styles.accordionSpeedPillText, { color: '#B45309' }]}>
-                        {ev.gForce ? `${ev.gForce} G Decel` : 'Hard Brake'}
-                      </Text>
-                    </View>
-                    {ev.speedBeforeBrake && ev.speedAfterBrake !== undefined && (
-                      <Text style={[styles.accordionLimitText, { color: colors.textSecondary }]}>
-                        {formatSpeed(ev.speedBeforeBrake, distancePrefs.unit)} ➔ {formatSpeed(ev.speedAfterBrake, distancePrefs.unit)}
-                      </Text>
-                    )}
-                  </View>
-
-                  <View style={styles.accordionLocationRow}>
-                    <Feather name="map-pin" size={12} color={colors.textMuted} />
-                    <Text style={[styles.accordionAddressText, { color: colors.textSecondary }]}>
-                      {ev.address || 'Intersection / Road'}
-                    </Text>
-                  </View>
-
-                  <Text style={[styles.accordionTimeText, { color: colors.textMuted }]}>
-                    {formatEventDateTime(ev.timestamp, ev.timeFormatted)}
-                  </Text>
-                </View>
-              ))
-            )}
-          </>
-        );
-
-      case 'harshCornering':
-        return (
-          <>
-            <View style={[styles.accordionSummaryCard, { backgroundColor: isDark ? 'rgba(168, 85, 247, 0.12)' : '#F3E8FF', borderColor: isDark ? 'rgba(168, 85, 247, 0.3)' : '#E9D5FF' }]}>
-              <View style={styles.accordionIconCircle}>
-                <Ionicons name="refresh-outline" size={24} color="#9333EA" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.accordionSummaryTitle, { color: isDark ? '#C084FC' : '#6B21A8' }]}>
-                  Harsh Cornering Log • {harshCorneringCount} Incidents
-                </Text>
-                <Text style={[styles.accordionSummaryDesc, { color: isDark ? '#A855F7' : '#581C87' }]}>
-                  Detected aggressive turns and sharp lateral curvature forces while travelling at speed.
-                </Text>
-              </View>
-            </View>
-
-            <Text style={[styles.accordionSectionTitle, { color: colors.textMain }]}>
-              Recorded Harsh Corners ({harshCorneringEvents.length})
-            </Text>
-
-            {harshCorneringEvents.length === 0 ? (
-              <View style={[styles.accordionEmptyState, { backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : '#F8FAFC', borderColor: colors.tileBorder }]}>
-                <Ionicons name="checkmark-circle" size={36} color="#10B981" />
-                <Text style={[styles.accordionEmptyTitle, { color: colors.textMain }]}>Smooth Turning Habits</Text>
-                <Text style={[styles.accordionEmptySub, { color: colors.textMuted }]}>
-                  Zero aggressive turns recorded. Safe cornering speeds and turn radii maintained.
-                </Text>
-              </View>
-            ) : (
-              harshCorneringEvents.map((ev: any, idx: number) => (
-                <View key={ev.id || idx} style={[styles.accordionEventCard, { backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : '#FFFFFF', borderColor: colors.tileBorder }]}>
-                  <View style={styles.accordionEventTop}>
-                    <View style={[styles.accordionSpeedPill, { backgroundColor: '#F3E8FF' }]}>
-                      <Text style={[styles.accordionSpeedPillText, { color: '#9333EA' }]}>
-                        {ev.lateralG ? `${ev.lateralG.toFixed(2)} G Lateral` : 'Sharp Corner'}
-                      </Text>
-                    </View>
-                    {ev.headingChange && (
-                      <Text style={[styles.accordionLimitText, { color: colors.textSecondary }]}>
-                        {Math.round(ev.headingChange)}° Turn {ev.speed ? `@ ${formatSpeed(ev.speed, distancePrefs.unit)}` : ''}
-                      </Text>
-                    )}
-                  </View>
-
-                  <View style={styles.accordionLocationRow}>
-                    <Feather name="map-pin" size={12} color={colors.textMuted} />
-                    <Text style={[styles.accordionAddressText, { color: colors.textSecondary }]}>
-                      {ev.address || 'Turn / Curve'}
-                    </Text>
-                  </View>
-
-                  <Text style={[styles.accordionTimeText, { color: colors.textMuted }]}>
-                    {formatEventDateTime(ev.timestamp, ev.timeFormatted)}
-                  </Text>
-                </View>
-              ))
-            )}
-          </>
-        );
-
-      default:
-        return null;
+  const handleAcceptConsent = async () => {
+    if (!currentUserId || !backendUrl) return;
+    const updated = await driveService.updateDriveSettings(
+      currentUserId,
+      {
+        analyticsEnabled: true,
+        consentAccepted: true,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+      },
+      backendUrl
+    );
+    if (updated) {
+      setSettings(updated);
+      fetchDrivingData(false);
     }
   };
 
-  // Real ranked drivers list for the leaderboard
-  const displayDrivers = useMemo(() => {
-    if (leaderboard && leaderboard.length > 0) {
-      return leaderboard.map((item) => {
-        const liveMember = members.find((m) => m.id === item.userId);
-        return {
-          id: item.userId,
-          userId: item.userId,
-          fullName: item.fullName || liveMember?.fullName || 'Driver',
-          avatarUrl: item.avatarUrl || liveMember?.avatarUrl,
-          rank: item.rank,
-          weeklyScore: item.weeklyScore,
-          speed: liveMember?.speed,
-          isMoving: liveMember?.isMoving,
-          isStationary: liveMember?.isStationary,
-          activityType: liveMember?.activityType,
-        };
-      });
+  const handleOpenTrip = async (tripId: string) => {
+    if (!backendUrl || !currentUserId) return;
+    const targetUser = selectedDriver?.userId || currentUserId;
+    const detail = await driveService.fetchTripDetail(tripId, targetUser, backendUrl);
+    if (detail) setSelectedTripDetail(detail);
+  };
+
+  const handleDisputeEvent = async (eventId: string) => {
+    if (!backendUrl || !currentUserId) return;
+    const ok = await driveService.disputeDriveEvent(eventId, currentUserId, 'Not me / wrong', backendUrl);
+    if (ok) {
+      await fetchDrivingData(false);
+      if (selectedTripDetail) {
+        const refreshed = await driveService.fetchTripDetail(
+          selectedTripDetail.trip.id,
+          currentUserId,
+          backendUrl
+        );
+        if (refreshed) setSelectedTripDetail(refreshed);
+      }
     }
-    return members.map((m, idx) => ({
-      id: m.id,
-      userId: m.id,
-      fullName: m.fullName,
-      avatarUrl: m.avatarUrl,
-      rank: idx + 1,
-      weeklyScore: 100,
-      speed: m.speed,
-      isMoving: m.isMoving,
-      isStationary: m.isStationary,
-      activityType: m.activityType,
-    }));
-  }, [leaderboard, members]);
-
-  const getRankBadgeColor = (rank: number) => {
-    if (rank === 1) return '#EAB308'; // Gold #1
-    if (rank === 2) return '#94A3B8'; // Silver #2
-    if (rank === 3) return '#F97316'; // Bronze #3
-    return colors.textMuted;
   };
 
-  const getScoreColor = (score: number) => {
-    if (score >= 90) return '#10B981';
-    if (score >= 75) return colors.primary;
-    if (score >= 60) return '#F59E0B';
-    return '#EF4444';
-  };
+  // ── TRIP DETAIL VIEW ───────────────────────────────────────────────────────
+  if (selectedTripDetail) {
+    const tr = selectedTripDetail.trip;
+    const topSpeed =
+      typeof tr.max_speed === 'number' || typeof tr.max_speed === 'string'
+        ? formatSpeed(Number(tr.max_speed), distancePrefs.unit)
+        : '—';
+    const dist = formatDistance(Number(tr.distance_m || 0), distancePrefs.unit);
+    const dur = `${Math.max(1, Math.round(Number(tr.duration_s || 0) / 60))} min`;
+    const trackPts = Array.isArray(selectedTripDetail.track) ? selectedTripDetail.track : [];
+    const maxTrackSpd = Math.max(
+      1,
+      ...trackPts.map((p: any) => (typeof p.speedMs === 'number' ? p.speedMs * 3.6 : 0))
+    );
+    // Sample up to 24 bars for the speed profile chart
+    const step = Math.max(1, Math.floor(trackPts.length / 24));
+    const chartBars = trackPts.filter((_: any, i: number) => i % step === 0).slice(0, 24);
 
-  const resolveTargetDriver = (): MemberData => {
-    return selfMember;
-  };
+    return (
+      <View style={[styles.container, { backgroundColor: colors.background }]}>
+        <View
+          style={[
+            styles.header,
+            { paddingTop: headerTop, backgroundColor: colors.card, borderBottomColor: colors.cardBorder },
+          ]}
+        >
+          <IconButton
+            icon="arrow-left"
+            accessibilityLabel={t('common.back')}
+            onPress={() => setSelectedTripDetail(null)}
+          />
+          <View style={styles.headerText}>
+            <Text maxFontSizeMultiplier={2} style={[styles.headerTitle, { color: colors.textMain }]}>
+              {tr.end_address || 'Trip details'}
+            </Text>
+            <Text maxFontSizeMultiplier={2} style={[styles.headerSub, { color: colors.textMuted }]}>
+              {formatTripDayLabel(tr.started_at)} •{' '}
+              {formatTripTimeRange(tr.started_at, tr.ended_at)}
+            </Text>
+          </View>
+        </View>
+
+        <ScrollView contentContainerStyle={styles.scrollContent}>
+          <Card style={styles.metricsCard}>
+            <View style={styles.metricsRow}>
+              <View style={styles.metricBox}>
+                <Icon name="navigation" size={20} color={colors.primary} />
+                <Text style={[styles.metricValue, { color: colors.textMain }]}>{dist}</Text>
+                <Text style={[styles.metricLabel, { color: colors.textMuted }]}>{t('drive.distance')}</Text>
+              </View>
+              <View style={styles.metricBox}>
+                <Icon name="clock" size={20} color={colors.accent} />
+                <Text style={[styles.metricValue, { color: colors.textMain }]}>{dur}</Text>
+                <Text style={[styles.metricLabel, { color: colors.textMuted }]}>{t('drive.duration')}</Text>
+              </View>
+              <View style={styles.metricBox}>
+                <Icon name="activity" size={20} color={colors.warning} />
+                <Text style={[styles.metricValue, { color: colors.textMain }]}>{topSpeed}</Text>
+                <Text style={[styles.metricLabel, { color: colors.textMuted }]}>{t('drive.topSpeed')}</Text>
+              </View>
+              <View style={styles.metricBox}>
+                <Icon name="shield" size={20} color={colors.success} />
+                <Text style={[styles.metricValue, { color: colors.textMain }]}>
+                  {tr.role === 'passenger' ? '—' : tr.score ?? '—'}
+                </Text>
+                <Text style={[styles.metricLabel, { color: colors.textMuted }]}>Score</Text>
+              </View>
+            </View>
+          </Card>
+
+          {/* Speed Profile Chart */}
+          {chartBars.length > 0 ? (
+            <Card>
+              <Text style={[styles.sectionTitle, { color: colors.textMuted, marginBottom: 8 }]}>
+                Speed profile
+              </Text>
+              <View style={styles.chartRow}>
+                {chartBars.map((p: any, i: number) => {
+                  const spd = typeof p.speedMs === 'number' ? p.speedMs * 3.6 : 0;
+                  const h = Math.max(4, Math.round((spd / maxTrackSpd) * 56));
+                  return (
+                    <View
+                      key={i}
+                      style={[
+                        styles.chartBar,
+                        {
+                          height: h,
+                          backgroundColor: spd > 100 ? colors.danger : colors.primary,
+                        },
+                      ]}
+                    />
+                  );
+                })}
+              </View>
+            </Card>
+          ) : null}
+
+          {/* Role Toggle: I was a passenger */}
+          {!selectedDriver ? (
+            <Card>
+              <View style={styles.toggleRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.scoreTitle, { color: colors.textMain }]}>I was a passenger</Text>
+                  <Text style={[styles.scoreSub, { color: colors.textMuted }]}>
+                    Exclude this trip from your driving score
+                  </Text>
+                </View>
+                <Switch
+                  value={tr.role === 'passenger'}
+                  onValueChange={async (isPass) => {
+                    if (!backendUrl) return;
+                    const ok = await driveService.updateTripRoleOrProfile(
+                      tr.id,
+                      currentUserId,
+                      { role: isPass ? 'passenger' : 'driver', confirmDriver: !isPass },
+                      backendUrl
+                    );
+                    if (ok) {
+                      await handleOpenTrip(tr.id);
+                      fetchDrivingData(false);
+                    }
+                  }}
+                />
+              </View>
+            </Card>
+          ) : null}
+
+          {/* Trip Events */}
+          <Text style={[styles.sectionTitle, { color: colors.textMuted }]}>
+            Events ({selectedTripDetail.events.length})
+          </Text>
+          {selectedTripDetail.events.length === 0 ? (
+            <Card>
+              <Text style={{ color: colors.textMuted }}>No driving events detected on this trip.</Text>
+            </Card>
+          ) : (
+            selectedTripDetail.events.map((ev) => (
+              <Card key={ev.id}>
+                <View style={styles.eventDetailRow}>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={[styles.scoreTitle, { color: colors.textMain }]}>
+                      {ev.type.replace('_', ' ').toUpperCase()} • {ev.severity}
+                    </Text>
+                    <Text style={[styles.scoreSub, { color: colors.textMuted }]}>
+                      {formatTripTimeRange(ev.started_at, ev.ended_at)} •{' '}
+                      {Math.round(ev.speed_start)} km/h •{' '}
+                      {ev.status === 'disputed'
+                        ? 'Disputed (excluded)'
+                        : ev.confidence >= 0.6
+                        ? 'Confirmed'
+                        : 'Uncertain (not scored)'}
+                    </Text>
+                  </View>
+                  {ev.status !== 'disputed' && !selectedDriver ? (
+                    <Button
+                      title="Not me"
+                      size="md"
+                      variant="secondary"
+                      onPress={() => handleDisputeEvent(ev.id)}
+                    />
+                  ) : null}
+                </View>
+              </Card>
+            ))
+          )}
+
+          <Button
+            title={t('drive.replayRoute')}
+            icon="play"
+            size="lg"
+            fullWidth
+            onPress={() => {
+              onReplayTripOnMap({
+                ...tr,
+                routeCoordinates: trackPts.map((p: any) => [p.lat, p.lng]),
+              });
+              setSelectedTripDetail(null);
+            }}
+          />
+        </ScrollView>
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      {/* Top Header */}
       <View
         style={[
           styles.header,
-          {
-            paddingTop: headerPaddingTop,
-            backgroundColor: colors.card,
-            borderBottomColor: colors.cardBorder,
-          },
+          { paddingTop: headerTop, backgroundColor: colors.card, borderBottomColor: colors.cardBorder },
         ]}
       >
-        <View style={styles.headerTitleWrap}>
-          <Text style={[styles.headerTitle, { color: colors.textMain }]}>Driving Safety</Text>
-          <Text style={[styles.headerSubtitle, { color: colors.textMuted }]}>
-            Weekly telemetry, circle leaderboard &amp; route history
+        {selectedDriver ? (
+          <IconButton
+            icon="arrow-left"
+            accessibilityLabel={t('common.back')}
+            onPress={() => setSelectedDriver(null)}
+          />
+        ) : null}
+        <View style={styles.headerText}>
+          <Text
+            maxFontSizeMultiplier={2}
+            style={[styles.headerTitle, { color: colors.textMain, fontSize: simpleMode ? 24 : 22 }]}
+          >
+            {selectedDriver ? selectedDriver.fullName : t('drive.title')}
+          </Text>
+          <Text maxFontSizeMultiplier={2} style={[styles.headerSub, { color: colors.textMuted }]}>
+            Week of {selectedWeekStart}
           </Text>
         </View>
-        <View
-          style={[
-            styles.headerScoreChip,
-            { backgroundColor: colors.primaryLight, borderColor: colors.primaryBorder },
-          ]}
-        >
-          <Ionicons name="speedometer" size={14} color={colors.primary} />
-          <Text style={[styles.headerScoreChipText, { color: colors.primary }]}>
-            {familyScore}/100
-          </Text>
-        </View>
+        {!selectedDriver ? (
+          <IconButton
+            icon="settings"
+            accessibilityLabel="Drive settings"
+            onPress={() => setShowSettings(true)}
+          />
+        ) : null}
       </View>
 
       <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={[
-          styles.scrollContent,
-          { paddingBottom: Math.max(insets.bottom + 90, 120) },
-        ]}
+        contentContainerStyle={styles.scrollContent}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
             onRefresh={() => fetchDrivingData(true)}
             tintColor={colors.primary}
-            colors={[colors.primary]}
           />
         }
       >
-        {/* Driving Score Hero Card */}
-        <TouchableOpacity
-          activeOpacity={0.8}
-          onPress={() => {
-            setModalMember({ id: currentUserId, name: selfMemberName });
-            setModalMemberReport(selfDriverReport);
-            setShowWeeklyReport(true);
-          }}
-          style={[styles.heroCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }, webGlassTile]}
-        >
-          <View style={[styles.heroScoreCircle, { backgroundColor: colors.primaryLight, borderColor: getScoreColor(familyScore) }]}>
-            <Text style={[styles.heroScoreNumber, { color: getScoreColor(familyScore) }]}>{familyScore}</Text>
-            <Text style={[styles.heroScoreMax, { color: colors.textMuted }]}>/100</Text>
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.heroCardTitle, { color: colors.textMain }]} numberOfLines={1}>
-              {selfMemberName}'s Driving Score
+        {isOffline ? <Banner message={t('common.offlineBanner')} tone="warning" /> : null}
+
+        {/* Explicit Privacy & Consent Prompt */}
+        {!selectedDriver && settings && !settings.analyticsEnabled && !settings.consentAcceptedAt ? (
+          <Card style={{ gap: Spacing.sm }}>
+            <Text style={[styles.scoreTitle, { color: colors.textMain }]}>
+              Enable Driving Safety Analytics
             </Text>
-            <Text style={[styles.heroCardSubtitle, { color: colors.textMuted }]} numberOfLines={1}>
-              {familyScore >= 90
-                ? 'Safe driving performance • Clean habits'
-                : 'Good driving • Minor speed or accel events'}
+            <Text style={[styles.scoreSub, { color: colors.textMuted }]}>
+              CareRing collects motion sensors, GPS speed, and screen/call state only while driving to compute your safety score. We never read messages, app contents, or audio. You can turn this off or delete your trips at any time.
             </Text>
-            <View style={styles.statusTag}>
-              <Ionicons
-                name="shield-checkmark"
-                size={11}
-                color={crashProtectionEnabled ? '#10B981' : '#F59E0B'}
-              />
-              <Text
-                style={[
-                  styles.statusTagText,
-                  { color: crashProtectionEnabled ? '#10B981' : '#F59E0B' },
-                ]}
-              >
-                {crashProtectionEnabled ? 'CRASH PROTECTION ACTIVE' : 'CRASH PROTECTION PAUSED'}
-              </Text>
-            </View>
-          </View>
-          <View style={[styles.heroActionPill, { backgroundColor: isDark ? 'rgba(79, 70, 229, 0.25)' : '#F5F3FF' }]}>
-            <Text style={[styles.heroActionPillText, { color: colors.primary }]}>Report</Text>
-            <Ionicons name="chevron-forward" size={14} color={colors.primary} />
-          </View>
-        </TouchableOpacity>
+            <Button title="Enable Driving Analytics" onPress={handleAcceptConsent} />
+          </Card>
+        ) : null}
 
-        {/* Section 1: Driving Safety Events Accordion */}
-        <Text style={[styles.sectionHeader, { color: colors.textMuted }]}>DRIVING SAFETY EVENTS</Text>
-
-        <View style={[styles.menuCard, { backgroundColor: colors.tileBg, borderColor: colors.tileBorder }, webGlassTile]}>
-          {safetyEventItems.map((item, idx) => {
-            const isExpanded = selectedSafetyEvent === item.key;
-            const isLast = idx === safetyEventItems.length - 1;
-
-            return (
-              <View key={item.key}>
-                {/* Accordion Row Header */}
-                <TouchableOpacity
-                  activeOpacity={0.7}
-                  onPress={() => setSelectedSafetyEvent((prev) => (prev === item.key ? null : item.key))}
-                  style={[
-                    styles.menuRow,
-                    {
-                      borderBottomColor: colors.divider,
-                      borderBottomWidth: (!isExpanded && !isLast) ? 1 : 0,
-                      backgroundColor: isExpanded ? (isDark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(0, 0, 0, 0.02)') : 'transparent',
-                    },
-                  ]}
-                >
-                  <View style={[styles.menuIconCircle, { backgroundColor: item.iconBgColor }]}>
-                    {item.iconType === 'feather' ? (
-                      <Feather name={item.icon} size={18} color={item.iconColor} />
-                    ) : item.iconType === 'material' ? (
-                      <MaterialIcons name={item.icon} size={18} color={item.iconColor} />
-                    ) : (
-                      <Ionicons name={item.icon} size={18} color={item.iconColor} />
-                    )}
-                  </View>
-                  <View style={styles.menuTextWrap}>
-                    <Text style={[styles.menuTitle, { color: colors.textMain }]}>{item.label}</Text>
-                    <Text style={[styles.menuSub, { color: colors.textMuted }]} numberOfLines={1}>
-                      {item.subLabel}
-                    </Text>
-                  </View>
-                  <View style={[styles.badgeStatus, { backgroundColor: item.countBgColor }]}>
-                    <Text style={[styles.badgeStatusText, { color: item.countTextColor }]}>
-                      {item.count > 0 ? `${item.count} LOGS` : '0 LOGS'}
-                    </Text>
-                  </View>
-                  <Ionicons
-                    name={isExpanded ? 'chevron-up' : 'chevron-down'}
-                    size={18}
-                    color={isExpanded ? colors.primary : colors.textMuted}
-                  />
-                </TouchableOpacity>
-
-                {/* Inline Expanded Content */}
-                {isExpanded && (
-                  <View
-                    style={[
-                      styles.accordionItemContent,
-                      !isLast && { borderBottomWidth: 1, borderBottomColor: colors.divider },
-                    ]}
-                  >
-                    {renderEventDetails(item.key)}
-                  </View>
-                )}
-              </View>
-            );
-          })}
-        </View>
-
-        {/* Section 2: Circle Drivers Leaderboard */}
-        <View style={styles.sectionHeaderRow}>
-          <Text style={[styles.sectionHeader, { color: colors.textMuted, marginTop: 0, marginBottom: 0 }]}>
-            CIRCLE DRIVERS LEADERBOARD
-          </Text>
-          {loadingLeaderboard && (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <ActivityIndicator size="small" color={colors.primary} />
-              <Text style={{ fontSize: 11, color: colors.textMuted, fontWeight: '600' }}>Syncing...</Text>
-            </View>
-          )}
-        </View>
-
-        <View style={[styles.menuCard, { backgroundColor: colors.tileBg, borderColor: colors.tileBorder }, webGlassTile]}>
-          {displayDrivers.length === 0 ? (
-            <View style={{ padding: 24, alignItems: 'center' }}>
-              <Ionicons name="people-outline" size={28} color="#94A3B8" />
-              <Text style={{ color: colors.textMuted, fontSize: 13, marginTop: 6 }}>No circle members</Text>
-            </View>
-          ) : (
-            displayDrivers.map((driver, idx) => (
-              <TouchableOpacity
-                key={driver.userId || driver.id}
-                activeOpacity={0.75}
-                onPress={() => handleOpenMemberReport(driver)}
-                style={[
-                  styles.menuRow,
-                  { borderBottomColor: colors.divider },
-                  idx === displayDrivers.length - 1 && { borderBottomWidth: 0 },
-                ]}
-              >
-                <View style={[styles.rankBadgeContainer, { backgroundColor: idx < 3 ? (isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)') : 'transparent' }]}>
-                  <Text style={[styles.rankText, { color: getRankBadgeColor(driver.rank), fontWeight: idx < 3 ? '900' : '700' }]}>
-                    #{driver.rank}
-                  </Text>
-                </View>
-                <Avatar name={driver.fullName} avatarUrl={driver.avatarUrl} size={36} />
-                <View style={styles.menuTextWrap}>
-                  <Text style={[styles.menuTitle, { color: colors.textMain }]}>
-                    {driver.fullName.replace(/\s*\(You\)/gi, '').trim()} {driver.userId === currentUserId ? '(You)' : ''}
-                  </Text>
-                  {(() => {
-                    const unified = getUnifiedMemberStatus(driver, {
-                      isSelf: driver.userId === currentUserId,
-                      unit: distancePrefs.unit,
-                    });
-                    if (unified.isMoving && unified.activity) {
-                      return (
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
-                          <AnimatedActivityEmoji activity={unified.activity} size={11} />
-                          <Text style={[styles.menuSub, { color: unified.activity.color, fontWeight: '700' }]}>
-                            {unified.label}
-                          </Text>
-                        </View>
-                      );
-                    }
-                    return (
-                      <Text style={[styles.menuSub, { color: colors.textMuted }]}>
-                        {unified.label}
-                      </Text>
-                    );
-                  })()}
-                </View>
-                <View style={[styles.driverScoreBadge, { backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#F8FAFC', borderColor: colors.divider }]}>
-                  <Text style={[styles.driverScoreNumber, { color: getScoreColor(driver.weeklyScore) }]}>
-                    {driver.weeklyScore}
-                  </Text>
-                  <Text style={styles.driverScoreLabel}>Score</Text>
-                </View>
-                <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-              </TouchableOpacity>
-            ))
-          )}
-        </View>
-
-        {/* Section 3: Recent Drives & Routes */}
-        <View style={styles.sectionHeaderRow}>
-          <Text style={[styles.sectionHeader, { color: colors.textMuted, marginTop: 0, marginBottom: 0 }]}>
-            RECENT DRIVES & ROUTES
-          </Text>
-          {trips.length > 0 && (
+        {/* Week Selector */}
+        <View style={styles.weekRow}>
+          {[
+            { label: 'This week', offset: 0 },
+            { label: 'Last week', offset: 1 },
+            { label: '2 weeks ago', offset: 2 },
+          ].map((w) => (
             <TouchableOpacity
-              onPress={() => {
-                setModalMember({ id: currentUserId, name: selfMemberName });
-                setModalMemberReport(selfDriverReport);
-                setShowWeeklyReport(true);
-              }}
+              key={w.offset}
+              onPress={() => setWeekOffset(w.offset)}
+              style={[
+                styles.weekChip,
+                {
+                  backgroundColor: weekOffset === w.offset ? colors.primary : colors.card,
+                  borderColor: colors.cardBorder,
+                },
+              ]}
             >
-              <Text style={[styles.sectionActionText, { color: colors.primary }]}>View All</Text>
+              <Text
+                style={{
+                  color: weekOffset === w.offset ? '#fff' : colors.textMain,
+                  fontWeight: '600',
+                  fontSize: 12,
+                }}
+              >
+                {w.label}
+              </Text>
             </TouchableOpacity>
-          )}
+          ))}
         </View>
 
-        {loadingSelfReport ? (
-          <View style={{ paddingVertical: 10 }}>
-            <View style={{ alignItems: 'center', marginBottom: 12 }}>
-              <LoadingSpinner size="small" message="Loading recorded trips..." />
-            </View>
-            <DriveCardSkeleton count={2} />
-          </View>
-        ) : trips.length === 0 ? (
-          <View style={[styles.emptyTripsCard, { backgroundColor: colors.tileBg, borderColor: colors.tileBorder }, webGlassTile]}>
-            <Ionicons name="car-outline" size={32} color={colors.textMuted} />
-            <Text style={[styles.emptyTripsTitle, { color: colors.textMain }]}>No Recorded Drives This Week</Text>
-            <Text style={[styles.emptyTripsSub, { color: colors.textMuted }]}>
-              Trips and drive paths will automatically be captured when circle members travel above {distancePrefs.unit === 'imperial' ? '10 mph' : '15 km/h'}.
+        {/* Co-travel confirmation banner */}
+        {coTravelTrips.map((ct) => (
+          <Card key={ct.id} style={{ gap: Spacing.sm, borderColor: colors.warning, borderWidth: 1 }}>
+            <Text style={[styles.scoreTitle, { color: colors.textMain }]}>
+              Were you driving?
             </Text>
-          </View>
+            <Text style={[styles.scoreSub, { color: colors.textMuted }]}>
+              Trip on {formatTripDayLabel(ct.started_at)} overlapped with a circle member.
+            </Text>
+            <View style={{ flexDirection: 'row', gap: Spacing.sm }}>
+              <Button
+                title="I was driving"
+                size="md"
+                onPress={async () => {
+                  if (!backendUrl) return;
+                  await driveService.updateTripRoleOrProfile(
+                    ct.id,
+                    currentUserId,
+                    { role: 'driver', confirmDriver: true },
+                    backendUrl
+                  );
+                  fetchDrivingData(false);
+                }}
+              />
+              <Button
+                title="I was a passenger"
+                size="md"
+                variant="secondary"
+                onPress={async () => {
+                  if (!backendUrl) return;
+                  await driveService.updateTripRoleOrProfile(
+                    ct.id,
+                    currentUserId,
+                    { role: 'passenger', confirmDriver: true },
+                    backendUrl
+                  );
+                  fetchDrivingData(false);
+                }}
+              />
+            </View>
+          </Card>
+        ))}
+
+        {loading && !summary ? (
+          <DriveCardSkeleton count={3} />
+        ) : error && !summary ? (
+          <ErrorState
+            title={t('common.genericErrorTitle')}
+            body={error}
+            retryLabel={t('common.retry')}
+            onRetry={() => fetchDrivingData(false)}
+          />
         ) : (
-          trips.slice(0, 3).map((trip: any, idx: number) => {
-            const distStr = distancePrefs.unit === 'imperial'
-              ? `${(trip.distanceKm * 0.621371).toFixed(1)} mi`
-              : `${trip.distanceKm} km`;
-            const topSpeedStr = formatSpeed(trip.topSpeedKm, distancePrefs.unit);
-
-            return (
-              <View key={trip.id || idx} style={[styles.tripCard, { backgroundColor: colors.tileBg, borderColor: colors.tileBorder }, webGlassTile]}>
-                <View style={styles.tripTopRow}>
-                  <View style={styles.tripDriver}>
-                    <Avatar name={selfMemberName} size={28} />
-                    <Text style={[styles.tripDriverName, { color: colors.textMain }]}>
-                      {selfMemberName} • {formatTripDayLabel(trip.startTimestamp || trip.startTimeRaw, trip.dayLabel)}
-                    </Text>
-                  </View>
-                  <Text style={[styles.tripDuration, { color: colors.textMuted }]}>
-                    {formatTripTimeRange(trip.startTimestamp || trip.startTimeRaw, trip.endTimestamp || trip.endTimeRaw, trip.startTime, trip.endTime)}
+          <>
+            {/* Weekly Safety Score Ring */}
+            <Card style={styles.scoreCard}>
+              <View style={[styles.scoreRing, { borderColor: scoreColor }]}>
+                <Text maxFontSizeMultiplier={1.6} style={[styles.scoreNum, { color: scoreColor }]}>
+                  {score !== null ? score : '—'}
+                </Text>
+                {score !== null ? (
+                  <Text maxFontSizeMultiplier={1.5} style={[styles.scoreOutOf, { color: colors.textMuted }]}>
+                    / 100
                   </Text>
-                </View>
-
-                <View style={styles.tripStatsRow}>
-                  <Text style={[styles.tripStats, { color: colors.textSecondary }]}>
-                    {distStr} • {trip.durationMins} mins • Top: {topSpeedStr}
-                  </Text>
-                  <View style={styles.scorePill}>
-                    <Text style={styles.scorePillText}>Score: {trip.score}</Text>
-                  </View>
-                </View>
-
-                {trip.routeCoordinates && trip.routeCoordinates.length > 0 && (
-                  <TouchableOpacity
-                    activeOpacity={0.85}
-                    onPress={() => onReplayTripOnMap(trip)}
-                    style={[styles.replayButton, { backgroundColor: colors.primary }]}
-                  >
-                    <Ionicons name="map-outline" size={16} color="#FFFFFF" />
-                    <Text style={styles.replayButtonText}>Replay Trip Route on Map</Text>
-                  </TouchableOpacity>
-                )}
+                ) : null}
               </View>
-            );
-          })
+              <View style={styles.scoreInfo}>
+                <Text
+                  maxFontSizeMultiplier={2}
+                  style={[styles.scoreTitle, { color: colors.textMain, fontSize: simpleMode ? 19 : 17 }]}
+                >
+                  {score !== null ? t('drive.weeklyScore') : 'No score yet'}
+                </Text>
+                <Text maxFontSizeMultiplier={2} style={[styles.scoreSub, { color: colors.textMuted }]}>
+                  {score === null
+                    ? `Drive ${minDistKm} km to get your first score (${distanceKm.toFixed(1)} / ${minDistKm} km)`
+                    : `${distanceKm.toFixed(1)} km driven • ${
+                        trend !== null ? (trend >= 0 ? `+${trend} vs last week` : `${trend} vs last week`) : 'First scored week'
+                      }`}
+                </Text>
+                <TouchableOpacity onPress={() => setShowHowItWorks(true)}>
+                  <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '700', marginTop: 4 }}>
+                    How is this calculated?
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </Card>
+
+            {/* Event Breakdown */}
+            <Text maxFontSizeMultiplier={2} style={[styles.sectionTitle, { color: colors.textMuted }]}>
+              {t('drive.eventsTitle')}
+            </Text>
+            <Card padding={Spacing.sm}>
+              {eventSummaryRows.map((ev, idx) => (
+                <React.Fragment key={ev.type}>
+                  {idx > 0 ? <View style={[styles.divider, { backgroundColor: colors.divider }]} /> : null}
+                  <ListItem
+                    title={ev.label}
+                    subtitle={
+                      ev.count > 0
+                        ? `Mild ${ev.mild} • Mod ${ev.moderate} • Sev ${ev.severe}`
+                        : 'No events'
+                    }
+                    leadingIcon={ev.icon}
+                    leadingIconColor={ev.color}
+                    trailing={
+                      <Text
+                        maxFontSizeMultiplier={1.8}
+                        style={[styles.eventCount, { color: ev.count > 0 ? ev.color : colors.textMuted }]}
+                      >
+                        {ev.count}
+                      </Text>
+                    }
+                    showChevron={ev.count > 0}
+                    onPress={() => {
+                      if (ev.count > 0) setSelectedEventType(ev.type);
+                    }}
+                  />
+                </React.Fragment>
+              ))}
+            </Card>
+
+            {/* Circle Leaderboard */}
+            {!selectedDriver && summary && summary.leaderboard.length > 0 ? (
+              <>
+                <Text maxFontSizeMultiplier={2} style={[styles.sectionTitle, { color: colors.textMuted }]}>
+                  {t('drive.leaderboard')}
+                </Text>
+                <Card padding={Spacing.sm}>
+                  {summary.leaderboard.map((entry, idx) => {
+                    const member = members.find((m) => m.id === entry.userId);
+                    const name = entry.fullName || member?.fullName || 'Member';
+                    return (
+                      <React.Fragment key={entry.userId}>
+                        {idx > 0 ? <View style={[styles.divider, { backgroundColor: colors.divider }]} /> : null}
+                        <ListItem
+                          title={entry.rank !== null ? `${entry.rank}. ${name}` : name}
+                          subtitle={
+                            !entry.scoreVisible && entry.userId !== currentUserId
+                              ? 'Score hidden'
+                              : `${entry.tripCount} trips • ${entry.distanceKm.toFixed(1)} km`
+                          }
+                          leading={<Avatar name={name} avatarUrl={member?.avatarUrl} size={40} />}
+                          trailing={
+                            <Text
+                              maxFontSizeMultiplier={1.6}
+                              style={[
+                                styles.lbScore,
+                                { color: entry.score !== null ? colors.primary : colors.textMuted },
+                              ]}
+                            >
+                              {entry.score !== null ? entry.score : '—'}
+                            </Text>
+                          }
+                          showChevron={entry.scoreVisible || entry.userId === currentUserId}
+                          onPress={() => {
+                            if (entry.scoreVisible || entry.userId === currentUserId) {
+                              setSelectedDriver(entry);
+                            }
+                          }}
+                        />
+                      </React.Fragment>
+                    );
+                  })}
+                </Card>
+              </>
+            ) : null}
+
+            {/* Recent Trips */}
+            <Text maxFontSizeMultiplier={2} style={[styles.sectionTitle, { color: colors.textMuted }]}>
+              {t('drive.tripsTitle')}
+            </Text>
+            {trips.length === 0 ? (
+              <EmptyState
+                icon="navigation"
+                title={t('drive.noTripsTitle')}
+                body={t('drive.noTripsBody')}
+              />
+            ) : (
+              trips.map((trip) => (
+                <Card key={trip.id} onPress={() => handleOpenTrip(trip.id)}>
+                  <ListItem
+                    title={trip.end_address || 'Completed trip'}
+                    subtitle={`${formatTripDayLabel(trip.started_at)} • ${formatDistance(
+                      Number(trip.distance_m || 0),
+                      distancePrefs.unit
+                    )} • ${Math.max(1, Math.round(Number(trip.duration_s || 0) / 60))}m`}
+                    leadingIcon="navigation"
+                    trailing={
+                      <Text style={[styles.lbScore, { color: colors.primary }]}>
+                        {trip.role === 'passenger' ? 'Passenger' : trip.score ?? '—'}
+                      </Text>
+                    }
+                    showChevron
+                  />
+                </Card>
+              ))
+            )}
+          </>
         )}
       </ScrollView>
 
-    {/* Modals */}
-    <WeeklyDriveReportModal
-      visible={showWeeklyReport}
-      memberName={modalMember?.name || selfMemberName}
-      reportData={modalMember?.id === currentUserId ? selfDriverReport : modalMemberReport}
-      loading={loadingModalReport}
-      onClose={() => {
-        setShowWeeklyReport(false);
-        setModalMember(null);
-        setModalMemberReport(null);
-      }}
-      onReplayTrip={onReplayTripOnMap}
-    />
-  </View>
-);
-}); // end React.memo
+      {/* Event List Modal */}
+      <Modal visible={selectedEventType !== null} animationType="slide" transparent>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalSheet, { backgroundColor: colors.card }]}>
+            <View style={styles.modalHeader}>
+              <Text style={[styles.scoreTitle, { color: colors.textMain }]}>
+                {EVENT_TYPE_META.find((m) => m.type === selectedEventType)?.label || 'Events'}
+              </Text>
+              <IconButton icon="x" accessibilityLabel="Close" onPress={() => setSelectedEventType(null)} />
+            </View>
+            <ScrollView style={{ maxHeight: 420 }}>
+              {allWeekEvents
+                .filter((e) => e.type === selectedEventType && e.status !== 'disputed')
+                .map((ev) => (
+                  <View key={ev.id} style={[styles.eventModalItem, { borderBottomColor: colors.divider }]}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.scoreTitle, { color: colors.textMain }]}>
+                        {ev.severity.toUpperCase()} • {Math.round(ev.speed_start)} km/h
+                      </Text>
+                      <Text style={[styles.scoreSub, { color: colors.textMuted }]}>
+                        {formatTripDayLabel(ev.started_at)} {formatTripTimeRange(ev.started_at, ev.ended_at)} •{' '}
+                        {ev.confidence >= 0.6 ? 'Confirmed' : 'Uncertain'}
+                      </Text>
+                    </View>
+                    {!selectedDriver ? (
+                      <Button
+                        title="Not me / wrong"
+                        size="md"
+                        variant="secondary"
+                        onPress={() => handleDisputeEvent(ev.id)}
+                      />
+                    ) : null}
+                  </View>
+                ))}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* How is this calculated? Modal */}
+      <Modal visible={showHowItWorks} animationType="fade" transparent>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalSheet, { backgroundColor: colors.card, gap: Spacing.sm }]}>
+            <View style={styles.modalHeader}>
+              <Text style={[styles.scoreTitle, { color: colors.textMain }]}>How your score is calculated</Text>
+              <IconButton icon="x" accessibilityLabel="Close" onPress={() => setShowHowItWorks(false)} />
+            </View>
+            <Text style={[styles.scoreSub, { color: colors.textMuted }]}>
+              • Only confirmed driver trips (Car / Two-wheeler) count. Trips under 1 km or 3 min and passenger trips are excluded.{'\n'}
+              • Weekly scores require at least 10 km of driving.{'\n'}
+              • Each confirmed event (confidence ≥ 0.6) adds a weighted penalty (mild 1, moderate 3, severe 6) scaled by event type.{'\n'}
+              • Penalty per 100 km = 100 × sum(weights) / (distance_km + 20).{'\n'}
+              • Score = round(100 × exp(-0.04 × penalty_per_100km)).
+            </Text>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Settings & Debug Drive Recorder Modal */}
+      <Modal visible={showSettings} animationType="slide" transparent>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalSheet, { backgroundColor: colors.card, gap: Spacing.md }]}>
+            <View style={styles.modalHeader}>
+              <Text style={[styles.scoreTitle, { color: colors.textMain }]}>Driving Settings</Text>
+              <IconButton icon="x" accessibilityLabel="Close" onPress={() => setShowSettings(false)} />
+            </View>
+
+            <View style={styles.toggleRow}>
+              <Text style={{ color: colors.textMain, fontWeight: '600' }}>Driving analytics</Text>
+              <Switch
+                value={settings?.analyticsEnabled ?? false}
+                onValueChange={async (val) => {
+                  if (!backendUrl) return;
+                  const u = await driveService.updateDriveSettings(
+                    currentUserId,
+                    { analyticsEnabled: val, consentAccepted: val },
+                    backendUrl
+                  );
+                  if (u) setSettings(u);
+                }}
+              />
+            </View>
+
+            <View style={styles.toggleRow}>
+              <Text style={{ color: colors.textMain, fontWeight: '600' }}>Show my score to circle</Text>
+              <Switch
+                value={settings?.scoreVisibleToCircle ?? true}
+                onValueChange={async (val) => {
+                  if (!backendUrl) return;
+                  const u = await driveService.updateDriveSettings(
+                    currentUserId,
+                    { scoreVisibleToCircle: val },
+                    backendUrl
+                  );
+                  if (u) setSettings(u);
+                }}
+              />
+            </View>
+
+            <View style={styles.toggleRow}>
+              <Text style={{ color: colors.textMain, fontWeight: '600' }}>Vehicle profile</Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                {(['car', 'two_wheeler'] as VehicleProfile[]).map((vp) => (
+                  <TouchableOpacity
+                    key={vp}
+                    onPress={async () => {
+                      if (!backendUrl) return;
+                      const u = await driveService.updateDriveSettings(
+                        currentUserId,
+                        { vehicleProfile: vp },
+                        backendUrl
+                      );
+                      if (u) setSettings(u);
+                    }}
+                    style={[
+                      styles.weekChip,
+                      {
+                        backgroundColor:
+                          (settings?.vehicleProfile || 'car') === vp ? colors.primary : colors.background,
+                        borderColor: colors.cardBorder,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        color: (settings?.vehicleProfile || 'car') === vp ? '#fff' : colors.textMain,
+                        fontSize: 12,
+                      }}
+                    >
+                      {vp === 'car' ? 'Car' : 'Two-wheeler'}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+
+            {/* Debug Drive Recorder */}
+            <View style={{ borderTopWidth: 1, borderTopColor: colors.divider, paddingTop: Spacing.sm, gap: 8 }}>
+              <Text style={[styles.sectionTitle, { color: colors.textMuted }]}>
+                Developer Drive Recorder
+              </Text>
+              {!isDebugRecording ? (
+                <Button
+                  title="Start Debug Recording"
+                  variant="secondary"
+                  size="md"
+                  onPress={() => {
+                    driveTripRecorder.startDebugRecording('mount');
+                    setIsDebugRecording(true);
+                  }}
+                />
+              ) : (
+                <View style={{ gap: 8 }}>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                    {(['hard_brake', 'rapid_accel', 'sharp_turn', 'speeding', 'phone_use'] as const).map(
+                      (lbl) => (
+                        <Button
+                          key={lbl}
+                          title={`+ ${lbl.replace('_', ' ')}`}
+                          size="md"
+                          variant="secondary"
+                          onPress={() => driveTripRecorder.addDebugLabel(lbl)}
+                        />
+                      )
+                    )}
+                  </View>
+                  <Button
+                    title="Stop & Save Recording"
+                    size="md"
+                    onPress={async () => {
+                      const rec = await driveTripRecorder.stopDebugRecording();
+                      setIsDebugRecording(false);
+                      Alert.alert(
+                        'Recording Saved',
+                        `Saved ${rec?.gpsTrack.length || 0} GPS pts & ${rec?.labels.length || 0} labels.`
+                      );
+                    }}
+                  />
+                </View>
+              )}
+            </View>
+
+            <Button
+              title="Delete all my driving data"
+              variant="danger"
+              onPress={() => {
+                Alert.alert('Delete Driving Data', 'Permanently delete all your trips and scores?', [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'Delete',
+                    style: 'destructive',
+                    onPress: async () => {
+                      if (!backendUrl) return;
+                      await driveService.deleteAllTrips(currentUserId, backendUrl);
+                      setShowSettings(false);
+                      fetchDrivingData(false);
+                    },
+                  },
+                ]);
+              }}
+            />
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
+});
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
+  container: { flex: 1 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingBottom: 16,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  headerTitleWrap: {
-    flex: 1,
-  },
-  headerScoreChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  headerScoreChipText: {
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  headerTitle: {
-    fontSize: 24,
-    fontWeight: '800',
-    letterSpacing: -0.5,
-  },
-  headerSubtitle: {
-    fontSize: 13,
-    marginTop: 3,
-  },
-  headerRightActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  headerActionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 10,
-    borderWidth: 1,
-  },
-  headerActionBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  scrollContent: {
-    padding: 18,
-  },
-  heroCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 20,
-    padding: 14,
-    borderWidth: 1,
-    gap: 12,
-    marginBottom: 16,
-    overflow: 'hidden',
-  },
-  heroScoreCircle: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    borderWidth: 3,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  heroScoreNumber: {
-    fontSize: 20,
-    fontWeight: '900',
-    lineHeight: 22,
-  },
-  heroScoreMax: {
-    fontSize: 9,
-    fontWeight: '700',
-    marginTop: -2,
-  },
-  heroCardTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  heroCardSubtitle: {
-    fontSize: 12,
-    marginTop: 2,
-  },
-  statusTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#ECFDF5',
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
-    alignSelf: 'flex-start',
-    marginTop: 6,
-  },
-  statusTagText: {
-    fontSize: 9,
-    fontWeight: '800',
-    color: '#059669',
-  },
-  heroActionPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 10,
-  },
-  heroActionPillText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  sectionHeader: {
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.8,
-    marginBottom: 8,
-    marginTop: 10,
-  },
-  sectionHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-    marginTop: 14,
-  },
-  sectionActionText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  menuCard: {
-    borderRadius: 18,
-    borderWidth: 1,
-    overflow: 'hidden',
-    marginBottom: 14,
-  },
-  menuRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 13,
+    gap: Spacing.md,
+    paddingHorizontal: Spacing.base,
+    paddingBottom: Spacing.md,
     borderBottomWidth: 1,
-    gap: 12,
   },
-  menuIconCircle: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  menuTextWrap: {
-    flex: 1,
-  },
-  menuTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  menuSub: {
-    fontSize: 11,
-    marginTop: 2,
-  },
-  badgeStatus: {
-    backgroundColor: '#ECFDF5',
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 6,
-    marginRight: 4,
-  },
-  badgeStatusText: {
-    fontSize: 9,
-    fontWeight: '800',
-    color: '#059669',
-  },
-  accordionItemContent: {
-    paddingHorizontal: 14,
-    paddingTop: 8,
-    paddingBottom: 14,
-  },
-  rankBadgeContainer: {
-    minWidth: 28,
-    height: 28,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  rankText: {
-    fontSize: 12,
-    fontWeight: '800',
-    textAlign: 'center',
-  },
-  driverScoreBadge: {
-    alignItems: 'center',
-    borderWidth: 1,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 10,
-    minWidth: 44,
-  },
-  driverScoreNumber: {
-    fontSize: 14,
-    fontWeight: '900',
-  },
-  driverScoreLabel: {
-    fontSize: 8.5,
-    fontWeight: '700',
-    color: '#94A3B8',
-  },
-  tripCard: {
-    borderWidth: 1,
-    borderRadius: 18,
-    padding: 14,
-    marginBottom: 12,
-  },
-  tripTopRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  tripDriver: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  tripDriverName: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  tripDuration: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  tripStatsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  tripStats: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  scorePill: {
-    backgroundColor: '#ECFDF5',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  scorePillText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#059669',
-  },
-  replayButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 10,
-    borderRadius: 12,
-  },
-  replayButtonText: {
-    color: '#FFFFFF',
-    fontSize: 12.5,
-    fontWeight: '700',
-  },
-  emptyTripsCard: {
-    borderWidth: 1,
-    borderRadius: 18,
-    padding: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 4,
-  },
-  emptyTripsTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    marginTop: 10,
-    marginBottom: 4,
-  },
-  emptyTripsSub: {
-    fontSize: 12,
-    textAlign: 'center',
-    lineHeight: 18,
-    paddingHorizontal: 16,
-  },
-
-  accordionSummaryCard: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 12,
-    marginBottom: 12,
-  },
-  accordionIconCircle: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(0,0,0,0.06)',
-  },
-  accordionSummaryTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    lineHeight: 18,
-    marginBottom: 2,
-  },
-  accordionSummaryDesc: {
-    fontSize: 11,
-    lineHeight: 16,
-    fontWeight: '500',
-  },
-  accordionSectionTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-    marginBottom: 10,
-    marginTop: 4,
-    letterSpacing: 0.2,
-  },
-  accordionEmptyState: {
-    borderWidth: 1,
-    borderRadius: 16,
-    padding: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 4,
-  },
-  accordionEmptyTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    marginTop: 10,
-    marginBottom: 4,
-  },
-  accordionEmptySub: {
-    fontSize: 12,
-    textAlign: 'center',
-    lineHeight: 18,
+  headerText: { flex: 1, gap: 2 },
+  headerTitle: { fontWeight: '800' },
+  headerSub: { fontSize: 13 },
+  scrollContent: { padding: Spacing.base, paddingBottom: 120, gap: Spacing.md },
+  weekRow: { flexDirection: 'row', gap: Spacing.sm },
+  weekChip: {
     paddingHorizontal: 12,
-  },
-  accordionEventCard: {
+    paddingVertical: 6,
+    borderRadius: BorderRadius.full,
     borderWidth: 1,
-    borderRadius: 14,
-    padding: 12,
-    marginBottom: 10,
   },
-  accordionEventTop: {
-    flexDirection: 'row',
+  scoreCard: { flexDirection: 'row', alignItems: 'center', gap: Spacing.base },
+  scoreRing: {
+    width: 84,
+    height: 84,
+    borderRadius: 42,
+    borderWidth: 6,
     alignItems: 'center',
-    gap: 8,
-    flexWrap: 'wrap',
-    marginBottom: 8,
+    justifyContent: 'center',
   },
-  accordionSpeedPill: {
-    backgroundColor: '#FEE2E2',
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: 8,
-  },
-  accordionSpeedPillText: {
+  scoreNum: { fontSize: 26, fontWeight: '800' },
+  scoreOutOf: { fontSize: 11, fontWeight: '600' },
+  scoreInfo: { flex: 1, gap: 4 },
+  scoreTitle: { fontWeight: '800' },
+  scoreSub: { fontSize: 13, lineHeight: 18 },
+  sectionTitle: {
     fontSize: 12,
-    fontWeight: '800',
-    color: '#DC2626',
+    fontWeight: '700',
+    letterSpacing: 0.5,
+    textTransform: 'uppercase',
+    marginTop: Spacing.xs,
   },
-  accordionLimitText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  accordionExcessBadge: {
-    backgroundColor: '#FEF3C7',
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 7,
-  },
-  accordionExcessBadgeText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#D97706',
-  },
-  accordionLocationRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    marginBottom: 6,
-  },
-  accordionAddressText: {
-    fontSize: 12,
-    fontWeight: '500',
+  divider: { height: 1, marginHorizontal: Spacing.xs },
+  eventCount: { fontSize: 16, fontWeight: '800' },
+  lbScore: { fontSize: 16, fontWeight: '800' },
+  metricsCard: { padding: Spacing.base },
+  metricsRow: { flexDirection: 'row', justifyContent: 'space-around' },
+  metricBox: { alignItems: 'center', gap: 4 },
+  metricValue: { fontSize: 18, fontWeight: '800' },
+  metricLabel: { fontSize: 12 },
+  chartRow: { flexDirection: 'row', alignItems: 'flex-end', height: 60, gap: 3 },
+  chartBar: { flex: 1, borderRadius: 2 },
+  toggleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  eventDetailRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  modalBackdrop: {
     flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end',
   },
-  accordionEventFooter: {
+  modalSheet: {
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: Spacing.lg,
+    paddingBottom: 36,
+  },
+  modalHeader: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: Spacing.sm,
   },
-  accordionTimeText: {
-    fontSize: 11,
-    fontWeight: '500',
+  eventModalItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: Spacing.sm,
+    borderBottomWidth: 1,
+    gap: Spacing.sm,
   },
 });

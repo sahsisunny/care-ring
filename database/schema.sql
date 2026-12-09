@@ -374,3 +374,119 @@ CREATE INDEX IF NOT EXISTS idx_sos_alerts_location_gist ON sos_alerts USING GIST
 
 
 
+-- Driving Telematics & Scoring System
+
+-- 22. Driving Trips
+CREATE TABLE IF NOT EXISTS trips (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    client_trip_id TEXT UNIQUE NOT NULL,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    circle_id UUID REFERENCES circles(id) ON DELETE SET NULL,
+    started_at TIMESTAMPTZ NOT NULL,
+    ended_at TIMESTAMPTZ,
+    start_geom GEOMETRY(Point, 4326),
+    end_geom GEOMETRY(Point, 4326),
+    route GEOMETRY(LineString, 4326),
+    distance_m DOUBLE PRECISION NOT NULL DEFAULT 0,
+    duration_s INT NOT NULL DEFAULT 0,
+    max_speed NUMERIC(6, 2) DEFAULT 0,
+    avg_speed NUMERIC(6, 2) DEFAULT 0,
+    mode VARCHAR(30) NOT NULL DEFAULT 'driving',
+    vehicle_profile VARCHAR(20) NOT NULL DEFAULT 'car',
+    role VARCHAR(20) NOT NULL DEFAULT 'unknown' CHECK (role IN ('driver', 'passenger', 'unknown')),
+    role_confidence NUMERIC(3, 2) NOT NULL DEFAULT 0.50,
+    status VARCHAR(30) NOT NULL DEFAULT 'recording' CHECK (status IN ('recording', 'processing', 'complete', 'discarded', 'needs_confirmation')),
+    score INT,
+    score_version VARCHAR(20),
+    detector_version VARCHAR(20),
+    data_quality JSONB DEFAULT '{}'::jsonb,
+    score_breakdown JSONB DEFAULT '{}'::jsonb,
+    phone_signals JSONB DEFAULT '[]'::jsonb,
+    car_bluetooth_connected BOOLEAN DEFAULT FALSE,
+    carplay_or_android_auto BOOLEAN DEFAULT FALSE,
+    start_address TEXT,
+    end_address TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_trips_user_started ON trips (user_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_trips_circle_started ON trips (circle_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_trips_start_geom_gist ON trips USING GIST (start_geom);
+CREATE INDEX IF NOT EXISTS idx_trips_end_geom_gist ON trips USING GIST (end_geom);
+CREATE INDEX IF NOT EXISTS idx_trips_route_gist ON trips USING GIST (route);
+
+-- 23. Compressed 1 Hz Trip Tracks (90-day retention)
+CREATE TABLE IF NOT EXISTS trip_tracks (
+    trip_id UUID PRIMARY KEY REFERENCES trips(id) ON DELETE CASCADE,
+    points_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    point_count INT NOT NULL DEFAULT 0,
+    expires_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '90 days'),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 24. Authoritative Drive Events (30-day evidence window retention)
+CREATE TABLE IF NOT EXISTS drive_events (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    client_event_id TEXT UNIQUE NOT NULL,
+    trip_id UUID NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    type VARCHAR(30) NOT NULL CHECK (type IN ('rapid_acceleration', 'hard_braking', 'sharp_turn', 'speeding', 'phone_use')),
+    severity VARCHAR(20) NOT NULL CHECK (severity IN ('mild', 'moderate', 'severe')),
+    started_at TIMESTAMPTZ NOT NULL,
+    ended_at TIMESTAMPTZ NOT NULL,
+    peak_value NUMERIC(8, 2),
+    mean_value NUMERIC(8, 2),
+    speed_start NUMERIC(6, 2),
+    speed_end NUMERIC(6, 2),
+    geom GEOMETRY(Point, 4326),
+    road_speed_limit INT,
+    limit_source VARCHAR(20) DEFAULT 'none' CHECK (limit_source IN ('posted', 'inferred', 'none')),
+    confidence NUMERIC(3, 2) NOT NULL,
+    signals JSONB DEFAULT '{}'::jsonb,
+    evidence JSONB,
+    evidence_expires_at TIMESTAMPTZ DEFAULT (NOW() + INTERVAL '30 days'),
+    status VARCHAR(20) NOT NULL DEFAULT 'confirmed' CHECK (status IN ('confirmed', 'uncertain', 'disputed')),
+    detector_version VARCHAR(20) NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_drive_events_trip ON drive_events (trip_id);
+CREATE INDEX IF NOT EXISTS idx_drive_events_user_started ON drive_events (user_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_drive_events_geom_gist ON drive_events USING GIST (geom);
+
+-- 25. Weekly Driver Score Aggregates (Monday-start weeks in user's timezone)
+CREATE TABLE IF NOT EXISTS driver_scores_weekly (
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    week_start DATE NOT NULL,
+    distance_km NUMERIC(10, 2) NOT NULL DEFAULT 0,
+    trip_count INT NOT NULL DEFAULT 0,
+    penalty NUMERIC(10, 3) NOT NULL DEFAULT 0,
+    score INT,
+    score_version VARCHAR(20),
+    event_counts JSONB DEFAULT '{}'::jsonb,
+    updated_at TIMESTAMPTZ DEFAULT NOW(),
+    PRIMARY KEY (user_id, week_start)
+);
+
+CREATE INDEX IF NOT EXISTS idx_driver_scores_weekly_week ON driver_scores_weekly (week_start, user_id);
+
+-- 26. Road Speed Limit Cache
+CREATE TABLE IF NOT EXISTS speed_limit_cache (
+    segment_id TEXT PRIMARY KEY,
+    limit_kph INT,
+    source VARCHAR(20) NOT NULL DEFAULT 'inferred',
+    fetched_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 27. User Drive Settings & Consent
+CREATE TABLE IF NOT EXISTS user_drive_settings (
+    user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    analytics_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    consent_accepted_at TIMESTAMPTZ,
+    vehicle_profile VARCHAR(20) NOT NULL DEFAULT 'car' CHECK (vehicle_profile IN ('car', 'two_wheeler')),
+    score_visible_to_circle BOOLEAN NOT NULL DEFAULT TRUE,
+    registered_bluetooth_ids TEXT[] DEFAULT '{}',
+    timezone TEXT NOT NULL DEFAULT 'UTC',
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);

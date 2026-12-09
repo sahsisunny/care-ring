@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode, useCallback } from 'react';
-import { Appearance, AppState, Platform, useColorScheme } from 'react-native';
+import { AccessibilityInfo, Appearance, AppState, Platform, useColorScheme } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   AppThemeId,
   AppThemeConfig,
@@ -10,6 +11,8 @@ import {
 } from './ThemeService';
 import { ThemePalette, getThemePalette, applyThemeToColors } from './colors';
 
+const SIMPLE_MODE_STORAGE_KEY = '@carering_simple_mode_v1';
+
 interface ThemeContextType {
   themeId: AppThemeId;
   resolvedThemeId: 'dark' | 'light';
@@ -17,13 +20,15 @@ interface ThemeContextType {
   colors: ThemePalette;
   isDark: boolean;
   isGlass: boolean;
+  simpleMode: boolean;
+  reduceMotion: boolean;
   glassConfig: LiquidGlassCustomConfig;
   setTheme: (themeId: AppThemeId) => Promise<void>;
+  setSimpleMode: (enabled: boolean) => Promise<void>;
   updateGlassConfig: (config: Partial<LiquidGlassCustomConfig>) => Promise<void>;
   resetGlassConfig: () => Promise<void>;
 }
 
-// Helper to determine the OS system appearance with fallback mechanisms
 const getSystemTheme = (rnScheme?: string | null): 'dark' | 'light' => {
   if (rnScheme === 'dark' || rnScheme === 'light') {
     return rnScheme;
@@ -49,20 +54,22 @@ const ThemeContext = createContext<ThemeContextType>({
   colors: defaultPalette,
   isDark: initialOs === 'dark',
   isGlass: false,
+  simpleMode: false,
+  reduceMotion: false,
   glassConfig: DEFAULT_GLASS_CONFIG,
   setTheme: async () => {},
+  setSimpleMode: async () => {},
   updateGlassConfig: async () => {},
   resetGlassConfig: async () => {},
 });
 
 export const ThemeProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  // React Native reactive color scheme hook
   const rnColorScheme = useColorScheme();
-
   const [themeId, setThemeId] = useState<AppThemeId>(themeService.getActiveThemeId());
   const [glassConfig] = useState<LiquidGlassCustomConfig>(DEFAULT_GLASS_CONFIG);
+  const [simpleMode, setSimpleModeState] = useState<boolean>(false);
+  const [reduceMotion, setReduceMotion] = useState<boolean>(false);
 
-  // Dynamic system appearance that faithfully reflects the device OS theme
   const [systemScheme, setSystemScheme] = useState<'dark' | 'light'>(() =>
     getSystemTheme(rnColorScheme)
   );
@@ -75,18 +82,29 @@ export const ThemeProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     []
   );
 
-  // Keep systemScheme in sync whenever rnColorScheme hook updates
   useEffect(() => {
-    const detected = getSystemTheme(rnColorScheme);
-    setSystemScheme(detected);
+    setSystemScheme(getSystemTheme(rnColorScheme));
   }, [rnColorScheme]);
 
-  // Init persisted theme from AsyncStorage on mount
   useEffect(() => {
     themeService.init().then(({ themeId: id }) => {
       setThemeId(id);
       const os = getSystemTheme(rnColorScheme);
       applyThemeToColors(resolveCanonical(id, os));
+    });
+
+    AsyncStorage.getItem(SIMPLE_MODE_STORAGE_KEY)
+      .then((val) => {
+        if (val === 'true') setSimpleModeState(true);
+      })
+      .catch(() => {});
+
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => setReduceMotion(Boolean(enabled)))
+      .catch(() => {});
+
+    const motionSub = AccessibilityInfo.addEventListener('reduceMotionChanged', (enabled) => {
+      setReduceMotion(Boolean(enabled));
     });
 
     const unsubscribe = themeService.subscribe((id) => {
@@ -95,20 +113,20 @@ export const ThemeProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       applyThemeToColors(resolveCanonical(id, os));
     });
 
-    return () => unsubscribe();
+    return () => {
+      unsubscribe();
+      motionSub.remove();
+    };
   }, [rnColorScheme, resolveCanonical]);
 
-  // Listen to OS appearance changes and AppState resume events
   useEffect(() => {
     const subscription = Appearance.addChangeListener(({ colorScheme }) => {
-      const scheme: 'dark' | 'light' = colorScheme === 'dark' ? 'dark' : 'light';
-      setSystemScheme(scheme);
+      setSystemScheme(colorScheme === 'dark' ? 'dark' : 'light');
     });
 
     const appStateSub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
-        const currentOs = getSystemTheme(Appearance.getColorScheme());
-        setSystemScheme(currentOs);
+        setSystemScheme(getSystemTheme(Appearance.getColorScheme()));
       }
     });
 
@@ -118,7 +136,6 @@ export const ThemeProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     };
   }, []);
 
-  // Update global Colors object whenever canonical theme changes
   const canonicalThemeId = resolveCanonical(themeId, systemScheme);
   useEffect(() => {
     applyThemeToColors(canonicalThemeId);
@@ -127,32 +144,39 @@ export const ThemeProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const handleSetTheme = async (newThemeId: AppThemeId) => {
     setThemeId(newThemeId);
     const os = getSystemTheme(rnColorScheme);
-    const canonical = resolveCanonical(newThemeId, os);
-    applyThemeToColors(canonical);
+    applyThemeToColors(resolveCanonical(newThemeId, os));
     await themeService.setTheme(newThemeId);
   };
 
-  const handleUpdateGlassConfig = async (_partial: Partial<LiquidGlassCustomConfig>) => {};
-  const handleResetGlassConfig = async () => {};
+  const handleSetSimpleMode = async (enabled: boolean) => {
+    setSimpleModeState(enabled);
+    try {
+      await AsyncStorage.setItem(SIMPLE_MODE_STORAGE_KEY, enabled ? 'true' : 'false');
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const currentTheme = ALL_APP_THEMES.find((t) => t.id === themeId) || ALL_APP_THEMES[0];
   const palette = getThemePalette(canonicalThemeId);
   const isDark = canonicalThemeId === 'dark';
-  const isGlass = false;
 
   return (
     <ThemeContext.Provider
       value={{
-        themeId, // User's chosen setting ('system', 'light', 'dark')
+        themeId,
         resolvedThemeId: canonicalThemeId,
         theme: currentTheme,
         colors: palette,
         isDark,
-        isGlass,
+        isGlass: false,
+        simpleMode,
+        reduceMotion,
         glassConfig,
         setTheme: handleSetTheme,
-        updateGlassConfig: handleUpdateGlassConfig,
-        resetGlassConfig: handleResetGlassConfig,
+        setSimpleMode: handleSetSimpleMode,
+        updateGlassConfig: async () => {},
+        resetGlassConfig: async () => {},
       }}
     >
       {children}

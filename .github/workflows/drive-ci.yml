@@ -1,0 +1,34 @@
+name: CareRing Drive Telematics CI
+
+on:
+  push:
+    paths:
+      - 'shared/drive-core/**'
+      - 'server/**'
+      - 'tools/drive-replay/**'
+  pull_request:
+    paths:
+      - 'shared/drive-core/**'
+      - 'server/**'
+      - 'tools/drive-replay/**'
+
+jobs:
+  test-drive-core-and-server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Build & Test @carering/drive-core (incl. golden regression)
+        run: |
+          npm install --prefix server
+          cd shared/drive-core
+          ../../server/node_modules/.bin/tsc
+          node --test dist/__tests__/*.test.js
+      - name: Type-check & Build Server
+        run: |
+          mkdir -p server/node_modules/@carering
+          ln -sfn ../../../shared/drive-core server/node_modules/@carering/drive-core
+          npm run build --prefix server
+

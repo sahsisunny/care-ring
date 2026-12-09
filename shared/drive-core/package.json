@@ -1,0 +1,17 @@
+{
+  "name": "@carering/drive-core",
+  "version": "2.0.0",
+  "description": "Pure TypeScript telematics signal processing, trip state machine, event detectors, and scoring engine for CareRing",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "test": "tsc && node --test dist/__tests__/*.test.js"
+  },
+  "keywords": ["telematics", "driving", "imu", "gps", "scoring"],
+  "license": "MIT",
+  "devDependencies": {
+    "typescript": "^5.5.2"
+  }
+}
+

@@ -2,7 +2,7 @@ import React from 'react';
 import { MapScreen } from '../../../src/screens/MapScreen';
 import { useMapSession } from '../_layout';
 
-export default function LocationTab() {
+export default function MapTabRoute() {
   const {
     session,
     backendWsUrl,
@@ -12,6 +12,7 @@ export default function LocationTab() {
     activeNavTab,
     setActiveNavTab,
     tabPressCounter,
+    setUnreadChatCount,
   } = useMapSession();
 
   return (
@@ -21,12 +22,13 @@ export default function LocationTab() {
       backendWsUrl={backendWsUrl}
       onSignOut={onSignOut}
       onServerChanged={onServerChanged}
-      initialTab="location"
+      initialTab="map"
       controlledActiveTab={activeNavTab}
       onNavTabChange={setActiveNavTab}
       hideBottomBar={true}
       onTabBarHiddenChange={setIsTabBarHidden}
       externalTabPullUpTrigger={tabPressCounter[activeNavTab]}
+      onUnreadChatCountChange={setUnreadChatCount}
     />
   );
 }
